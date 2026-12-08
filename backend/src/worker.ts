@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DIR, backupKey, ensureBucket, rebuild, run, store } from './backup-store';
+import { DIR, Entry, backupKey, ensureBucket, read, rebuild, run, store } from './backup-store';
 import { Audit, Db, Mailer } from './core';
 import { encrypt, sha256 } from './crypto';
 
@@ -18,24 +18,43 @@ const KEEP_LOGS = days('LOG_RETENTION_DAYS', 365);
 
 const pgArgs = () => ['-h', process.env.PGHOST!, '-U', process.env.PGUSER!];
 
+const lastBackup = () =>
+  db.backupRun.findFirst({ where: { status: 'ok', type: { in: ['full', 'incremental'] } }, orderBy: { id: 'desc' } });
+
+/** Compares the log with the newest entry recorded offsite by the previous backup. */
+async function checkLogHead(file: string) {
+  const { logHead } = JSON.parse((await read(`${file}.json`)).toString()) as Entry;
+  // Entries older than the retention period are removed legitimately.
+  if (!logHead || Date.now() - Date.parse(logHead.at) >= KEEP_LOGS) return;
+  const row = await db.auditLog.findUnique({ where: { id: logHead.id } });
+  if (row?.hash !== logHead.hash)
+    await audit.alert('log-tampering', 'critical', `Audit entry ${logHead.id}, recorded offsite with backup ${file}, is missing or changed.`);
+}
+
 async function backup(job: BackupRun) {
   const work = await mkdtemp(join(tmpdir(), 'bk-'));
   try {
     const data = join(work, 'data');
     const args = [...pgArgs(), '-D', data, '--checkpoint=fast'];
-    let parent: BackupRun | null = null;
-    let type = job.type;
-    if (type === 'incremental') {
-      parent = await db.backupRun.findFirst({ where: { status: 'ok', type: { in: ['full', 'incremental'] } }, orderBy: { id: 'desc' } });
-      if (parent) args.push(`--incremental=${join(DIR, `${parent.file}.manifest`)}`);
-      else type = 'full';
+    const previous = await lastBackup();
+    if (previous?.file) await checkLogHead(previous.file).catch((e) => console.error('Log head check failed', e));
+    const head = await db.auditLog.findFirst({ orderBy: { id: 'desc' } });
+    let parent = job.type === 'incremental' ? previous : null;
+    if (parent) {
+      // After a restore the server cannot continue the old chain; start a new one instead of failing.
+      await run('pg_basebackup', [...args, `--incremental=${join(DIR, `${parent.file}.manifest`)}`]).catch(async () => {
+        parent = null;
+        await rm(data, { recursive: true, force: true });
+      });
     }
-    await run('pg_basebackup', args);
+    const type = parent ? 'incremental' : 'full';
+    if (!parent) await run('pg_basebackup', args);
     const tar = join(work, 'backup.tar.gz');
     await run('tar', ['-czf', tar, '-C', data, '.']);
     const sealed = encrypt(await readFile(tar), backupKey()); // encrypted before it leaves this container
     const file = `${new Date().toISOString().replace(/[:.]/g, '-')}-${type}.enc`;
-    const offsite = await store({ file, type, parent: parent?.file ?? null, sha256: sha256(sealed) }, sealed);
+    const logHead = head ? { id: head.id, hash: head.hash, at: head.at.toISOString() } : undefined;
+    const offsite = await store({ file, type, parent: parent?.file ?? null, sha256: sha256(sealed), logHead }, sealed);
     await copyFile(join(data, 'backup_manifest'), join(DIR, `${file}.manifest`));
     return { type, parentId: parent?.id ?? null, file, sha256: sha256(sealed), size: sealed.length, offsite, message: offsite ? 'Stored locally and offsite' : 'Stored locally only' };
   } finally {
@@ -49,7 +68,9 @@ async function restoreTest() {
   const out = join(work, 'combined');
   let started = false;
   try {
-    const count = await rebuild(work, out);
+    const { count, newest } = await rebuild(work, out);
+    const latest = (await lastBackup())?.file;
+    if (latest && newest < latest) throw new Error(`The offsite copy is behind: newest is ${newest}, expected ${latest}`);
     await run('chmod', ['700', out]);
     await writeFile(join(out, 'pg_hba.conf'), 'local all all trust\n');
     await run('pg_ctl', ['-D', out, '-w', '-l', join(work, 'pg.log'), '-o', `-p 5499 -k ${work} -c listen_addresses= -c summarize_wal=off`, 'start']);

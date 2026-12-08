@@ -423,7 +423,7 @@ await check('1.2-1', 'registration takes only four fields; a role cannot be self
 });
 await check('1.3-1', 'short, common, personal and breached passwords are rejected', async () => {
   for (const password of ['Ab1!', 'MyPassword-2026!', 'Meron-Alemu-2026!']) assert.equal((await register({ password })).status, 400, password);
-  const breached = await register({ password: 'P@ssw0rd1234!' });
+  const breached = await register({ password: 'P@ssw0rd1234!', username: 'breach.probe', email: 'breach.probe@example.com' });
   assert.equal(breached.status, 400);
   assert.match(breached.body.message, /breach/i);
 });
@@ -481,6 +481,37 @@ await check('1.3-3', 'administrator unlock procedure works', async () => {
   await ok(admin, 'POST', `users/${id(meron)}/unlock`, {});
   await signIn(meron);
   logged('user.unlocked');
+});
+await check(['1.3-3', '1.3-6'], 'a burst of parallel guesses gets no more than five answers', async () => {
+  await ok(admin, 'POST', `users/${id(meron)}/unlock`, {});
+  clearLimits();
+  const answers = () => Number(sql(`SELECT count(*) FROM "AuditLog" WHERE username='${meron.name}' AND action='login' AND result='failed'`));
+  const before = answers();
+  await Promise.all(Array.from({ length: 15 }, () => new Client().req('POST', 'auth/login', { username: meron.name, password: 'wrong-guess' })));
+  assert.ok(answers() - before <= 5, `${answers() - before} guesses were answered`);
+  clearLimits();
+});
+await check('1.1-5', 'an administrator cannot disable a Security Auditor', async () => {
+  await refused(admin, 'POST', `users/${id(auditor)}/active`, { active: false });
+  assert.equal(sql(`SELECT active FROM "User" WHERE username='${auditor.name}'`), 't');
+});
+await check('1.1-5', 'an access review closes waiting requests, so revoked access cannot be re-granted', async () => {
+  await signIn(keeper);
+  const rid = await requestRole(keeper, 'MANAGER');
+  await refused(keeper, 'POST', 'role-requests', { toRole: 'ADMIN', reason: 'Second request while one is waiting' }, 409);
+  await ok(auditor, 'POST', `access-reviews/${id(keeper)}`, { keep: false });
+  assert.equal(sql(`SELECT status FROM "RoleRequest" WHERE id=${rid}`), 'DECLINED');
+  sql(`UPDATE "User" SET role='STOREKEEPER' WHERE username='${keeper.name}'`);
+  await signIn(keeper);
+});
+await check(['1.5-3', '1.4-6'], 'a backup-code sign-in cannot do sensitive actions without an authenticator code', async () => {
+  await ok(admin, 'POST', `users/${id(meron)}/unlock`, {});
+  clearLimits();
+  const c = new Client();
+  const first = await c.req('POST', 'auth/login', { username: meron.name, password: meron.password });
+  assert.equal(first.status, 201, first.text);
+  assert.equal((await c.req('POST', 'auth/mfa/verify', { code: meron.backupCodes.at(-1) })).status, 201);
+  assert.equal((await c.req('POST', 'auth/mfa/backup-codes', {})).body.code, 'STEP_UP');
 });
 await check(['1.3-6', '4.5-2'], 'login, password-reset and registration endpoints are rate limited', async () => {
   const hammer = async (path, body, limit) => {
@@ -634,6 +665,13 @@ await check(['2.3-2', '2.5-1'], 'tampering that bypasses the triggers is detecte
   alerted('log-tampering');
   alerted('ledger-tampering');
 });
+await check(['2.3-2', '2.5-1'], 'a stock figure changed outside the ledger is reported', async () => {
+  const stock = sql(`SELECT stock FROM "Part" WHERE id=${partId}`);
+  sql(`UPDATE "Part" SET stock=stock+7 WHERE id=${partId}`);
+  await ok(manager, 'GET', `parts/${partId}`);
+  sql(`UPDATE "Part" SET stock=${stock} WHERE id=${partId}`);
+  assert.ok(Number(sql(`SELECT count(*) FROM "Alert" WHERE message LIKE '%does not match its ledger%'`)) > 0);
+});
 await check('2.4-1', 'both application instances and the worker write to one central log', async () => {
   const { rows } = await ok(auditor, 'GET', 'logs?category=system');
   assert.ok(new Set(rows.filter((r) => r.action === 'startup').map((r) => r.detail)).size >= 2);
@@ -742,6 +780,14 @@ await check('3-6', 'backup and restore operations are in the audit log', async (
   for (const a of ['backup.requested.full', 'backup.full', 'backup.incremental', 'restore.test']) logged(a);
 });
 
+await check(['2.3-2', '2.5-1'], 'entries deleted from the end of the log are exposed by the offsite record', async () => {
+  await backupJob('incremental');
+  const from = sql(`SELECT max(id) FROM "AuditLog" WHERE action='backup.requested.incremental'`);
+  sql(`ALTER TABLE "AuditLog" DISABLE TRIGGER USER; DELETE FROM "AuditLog" WHERE id >= ${from}; ALTER TABLE "AuditLog" ENABLE TRIGGER USER`);
+  await backupJob('incremental');
+  assert.ok(Number(sql(`SELECT count(*) FROM "Alert" WHERE message LIKE 'Audit entry %recorded offsite%'`)) > 0, 'deletion not reported');
+});
+
 // ---------------- awareness
 await check('6.3-2', 'simulated phishing campaign sends practice mail and records who clicked', async () => {
   const { sent } = await ok(auditor, 'POST', 'awareness/campaign', {});
@@ -754,6 +800,7 @@ await check('6.3-2', 'simulated phishing campaign sends practice mail and record
 
 // ---------------- configuration changes, redundancy, retention (restarts containers)
 await check('6.2-3', 'the service keeps answering while one application instance is down', async () => {
+  await sleep(12_000); // both instances must be in the proxy's list, which it refreshes every 10 s
   const one = `${PROJECT}-api-1`;
   execFileSync('docker', ['stop', one], { stdio: 'ignore' });
   try {

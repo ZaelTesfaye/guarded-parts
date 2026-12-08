@@ -206,6 +206,11 @@ model AuditLog {
   @@index([category, action])
 }
 
+// Keyed hashes of erased usernames, which may never be registered again
+model RetiredName {
+  hash String @id
+}
+
 // Remembers the newest purged entry so the chain stays verifiable after retention
 model ChainAnchor {
   id   Int    @id

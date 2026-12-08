@@ -66,3 +66,21 @@ describe('input and output handling', () => {
     expect(csvCell(-3)).toBe('"-3"');
   });
 });
+
+describe('offsite catalog', () => {
+  it('reads every page of the listing, so the newest backup is found', async () => {
+    process.env.OFFSITE_ENDPOINT = 'http://offsite.invalid';
+    process.env.OFFSITE_KEY = 'test';
+    process.env.OFFSITE_SECRET = 'test';
+    jest.resetModules();
+    const { S3Client } = require('@aws-sdk/client-s3');
+    const send = jest.spyOn(S3Client.prototype, 'send').mockImplementation((async (command: { input: { ContinuationToken?: string } }) =>
+      command.input.ContinuationToken
+        ? { Contents: [{ Key: '2026-12-02-full.enc.json' }], IsTruncated: false }
+        : { Contents: [{ Key: '2026-11-01-full.enc.json' }], IsTruncated: true, NextContinuationToken: 'next' }) as never);
+    const { latestCatalog } = require('../src/backup-store');
+    expect(await latestCatalog()).toBe('2026-12-02-full.enc.json');
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockRestore();
+  });
+});

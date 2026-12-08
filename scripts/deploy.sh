@@ -6,6 +6,14 @@ cd "$(dirname "$0")/.."
 ENV_FILE=${1:-.env}; PROJECT=${2:-guardedparts}
 dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
 psql_q() { dc exec -T db psql -U postgres -d guardedparts -tAc "$1" | tr -d '\r'; }
+port=$(grep '^HTTPS_PORT=' "$ENV_FILE" | cut -d= -f2)
+healthy() {
+  for _ in $(seq "${1:-30}"); do
+    curl -fsS --cacert certs/ca.crt --ssl-no-revoke "https://localhost:$port/api/health" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
 
 if [ -n "$(dc ps -q db)" ]; then
   echo "1/4 Taking a backup and testing that it restores..."
@@ -18,16 +26,20 @@ if [ -n "$(dc ps -q db)" ]; then
   [ "$bad" = 0 ] || { echo "Backup not verified. Deployment stopped."; exit 1; }
 fi
 
-echo "2/4 Keeping the current images for rollback..."
-for s in api worker web migrate; do docker tag "guardedparts-$s:latest" "guardedparts-$s:previous" 2>/dev/null || true; done
+echo "2/4 Keeping the running release for rollback..."
+# Only a healthy release is remembered, so a failed one never overwrites the last good one.
+if healthy 1; then
+  for s in api worker web migrate; do
+    cid=$(dc ps -a -q "$s" | head -n 1)
+    [ -n "$cid" ] && docker tag "$(docker inspect --format '{{.Image}}' "$cid")" "guardedparts-$s:previous"
+  done
+fi
 echo "3/4 Building and deploying..."
 dc build
-dc up -d
-echo "4/4 Health check..."
-port=$(grep '^HTTPS_PORT=' "$ENV_FILE" | cut -d= -f2)
-for _ in $(seq 30); do
-  curl -fsS --cacert certs/ca.crt --ssl-no-revoke "https://localhost:$port/api/health" >/dev/null 2>&1 && { echo " healthy. Deployed."; exit 0; }
-  sleep 2
-done
-echo "Health check failed."
-exec scripts/rollback.sh "$ENV_FILE" "$PROJECT"
+if dc up -d; then
+  echo "4/4 Health check..."
+  healthy && { echo " healthy. Deployed."; exit 0; }
+fi
+echo "The release failed."
+bash scripts/rollback.sh "$ENV_FILE" "$PROJECT"
+exit 1

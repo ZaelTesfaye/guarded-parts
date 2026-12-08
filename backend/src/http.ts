@@ -42,12 +42,23 @@ export const clientIp = (req: Request) => req.ip ?? '';
 export class RateLimiter {
   constructor(private db: Db) {}
 
-  /** Stored in the database so the limit holds across application instances. */
+  /**
+   * Stored in the database so the limit holds across application instances. Sensitive buckets are
+   * counted and recorded under a lock, so parallel requests cannot all slip under the limit. The
+   * broad per-address bucket is deliberately approximate: it is on every request.
+   */
   async hit(bucket: string, max: number, windowMs: number) {
-    const since = new Date(Date.now() - windowMs);
-    const count = await this.db.rateHit.count({ where: { key: bucket, at: { gt: since } } });
-    if (count >= max) throw fail(429, 'Too many attempts. Wait a few minutes and try again.');
-    await this.db.rateHit.create({ data: { key: bucket } });
+    const count = async (db: Pick<Db, 'rateHit'>) => {
+      const since = new Date(Date.now() - windowMs);
+      if ((await db.rateHit.count({ where: { key: bucket, at: { gt: since } } })) >= max)
+        throw fail(429, 'Too many attempts. Wait a few minutes and try again.');
+      await db.rateHit.create({ data: { key: bucket } });
+    };
+    if (bucket.startsWith('api:')) return count(this.db);
+    await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1003, hashtext(${bucket}))`;
+      await count(tx);
+    }, { maxWait: 10_000, timeout: 10_000 });
   }
 }
 
@@ -71,14 +82,14 @@ export class Sessions {
   constructor(private db: Db) {}
 
   /** A fresh identifier is issued at every privilege change, which prevents session fixation. */
-  async start(res: Response, req: Request, userId: number, mfaDone: boolean) {
+  async start(res: Response, req: Request, userId: number, mfaDone: boolean, freshCode = false) {
     const access = randomToken();
     const refresh = randomToken();
     const csrf = randomToken();
     await this.db.session.create({
       data: {
         userId, mfaDone, csrf,
-        mfaAt: mfaDone ? new Date() : null,
+        mfaAt: freshCode ? new Date() : null,
         accessHash: sha256(access),
         refreshHash: sha256(refresh),
         ip: clientIp(req),

@@ -4,6 +4,7 @@ proxy_pass https://api_nodes;
 proxy_connect_timeout 2s;
 proxy_next_upstream error timeout;
 proxy_next_upstream_tries 3;
+error_page 502 504 = @again;
 proxy_ssl_certificate         /certs/proxy.crt;
 proxy_ssl_certificate_key     /certs/proxy.key;
 proxy_ssl_trusted_certificate /certs/ca.crt;

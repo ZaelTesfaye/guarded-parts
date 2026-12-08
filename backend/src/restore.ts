@@ -9,7 +9,8 @@ async function main() {
   if (!target) throw new Error('Usage: node dist/restore.js <empty-directory>');
   const work = await mkdtemp(join(tmpdir(), 'dr-'));
   try {
-    console.log(`Restored ${await rebuild(work, target)} backup(s) into ${target}`);
+    const { count, newest } = await rebuild(work, target);
+    console.log(`Restored ${count} backup(s) into ${target}, up to ${newest}`);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

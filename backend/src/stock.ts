@@ -84,6 +84,9 @@ export class StockController {
     const all = await this.db.stockEntry.findMany({ orderBy: { id: 'asc' } });
     const broken = firstBroken(all, entryFields);
     if (broken >= 0) await this.audit.alert('ledger-tampering', 'critical', `Stock ledger fails verification from entry ${all[broken].id}.`);
+    const last = all.filter((e) => e.partId === part.id).pop();
+    if (part.stock !== (last?.balance ?? 0))
+      await this.audit.alert('ledger-tampering', 'critical', `Stock figure of ${part.partNumber} does not match its ledger.`);
     const entries = all
       .map((e, i) => ({ ...e, verified: broken < 0 || i < broken }))
       .filter((e) => e.partId === part.id)

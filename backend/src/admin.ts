@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req as Request } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, Db, Mailer, auditFields } from './core';
-import { decryptText, firstBroken, key, randomToken, sha256 } from './crypto';
+import { decryptText, firstBroken, hmac, key, randomToken, sha256 } from './crypto';
 import { Allow, Req, Sessions, StepUp, clientIp, fail, idParam, parse } from './http';
 import { PRIVILEGED, can, roleDecisionError } from './policy';
 
@@ -41,7 +41,15 @@ export class AdminController {
   async setActive(@Param('id') id: string, @Body() body: unknown, @Request() req: Req) {
     const { active } = parse(z.object({ active: z.boolean() }).strict(), body);
     if (idParam(id) === req.user.id) throw fail(403, 'You cannot disable your own account.');
-    const u = await this.db.user.update({ where: { id: idParam(id) }, data: { active } });
+    const target = await this.db.user.findUnique({ where: { id: idParam(id) } });
+    if (!target) throw fail(404, 'User not found.');
+    // Otherwise an administrator could switch off the people who watch administrators.
+    if (!active && target.role === 'AUDITOR') {
+      await this.audit.record({ category: 'access', action: 'user.disable-auditor', result: 'denied', username: req.user.username, ip: clientIp(req), detail: { user: target.username } });
+      throw fail(403, 'A Security Auditor cannot be disabled. Another auditor has to remove the role first.');
+    }
+    const u = await this.db.user.update({ where: { id: target.id }, data: { active } });
+    if (!active && PRIVILEGED.includes(u.role)) await this.audit.alert('privileged-disabled', 'high', `${u.username} (${u.role}) was disabled by ${req.user.username}.`);
     if (!active) await this.sessions.revokeAll(u.id);
     await this.log(req, active ? 'user.enabled' : 'user.disabled', { user: u.username });
     return {};
@@ -54,13 +62,15 @@ export class AdminController {
     const u = await this.db.user.findUnique({ where: { id: userId } });
     if (!u || u.active) throw fail(409, 'Disable the account before erasing it.');
     await this.db.$transaction([
+      // The old name cannot be taken again, so its history is never attributed to someone new.
+      this.db.retiredName.upsert({ where: { hash: hmac(u.username) }, create: { hash: hmac(u.username) }, update: {} }),
       this.db.session.deleteMany({ where: { userId } }),
       this.db.emailToken.deleteMany({ where: { userId } }),
       this.db.backupCode.deleteMany({ where: { userId } }),
       this.db.passkey.deleteMany({ where: { userId } }),
       this.db.user.update({ where: { id: userId }, data: { fullName: 'Erased user', email: `erased-${userId}@invalid`, username: `erased-${userId}`, passwordHash: '!', totpSecret: null, totpEnabled: false } }),
     ]);
-    await this.log(req, 'user.erased', { userId });
+    await this.log(req, 'user.erased', { userId, was: u.username });
     return {};
   }
 
@@ -87,7 +97,9 @@ export class AdminController {
     if (!target) throw fail(404, 'User not found.');
     if (target.role === d.toRole) throw fail(409, 'The user already has that role.');
     if (await this.db.roleRequest.findFirst({ where: { userId, status: 'PENDING' } })) throw fail(409, 'A request for this user is already waiting.');
-    await this.db.roleRequest.create({ data: { userId, requesterId: req.user.id, fromRole: target.role, toRole: d.toRole, reason: d.reason } });
+    await this.db.roleRequest.create({ data: { userId, requesterId: req.user.id, fromRole: target.role, toRole: d.toRole, reason: d.reason } })
+      // A unique index allows one waiting request per user, even for two filed at the same instant.
+      .catch((e) => { throw e.code === 'P2002' ? fail(409, 'A request for this user is already waiting.') : e; });
     await this.log(req, 'role.requested', { user: target.username, from: target.role, to: d.toRole, reason: d.reason });
     return {};
   }
@@ -102,13 +114,19 @@ export class AdminController {
       await this.audit.record({ category: 'access', action: 'role.decision', result: 'denied', username: req.user.username, ip: clientIp(req), detail: { request: r.id, problem } });
       throw fail(403, problem);
     }
-    const done = await this.db.roleRequest.updateMany({
-      where: { id: r.id, status: 'PENDING' },
-      data: { status: d.approve ? 'APPROVED' : 'DECLINED', deciderId: req.user.id, decisionNote: d.note, decidedAt: new Date() },
+    await this.db.$transaction(async (tx) => {
+      const done = await tx.roleRequest.updateMany({
+        where: { id: r.id, status: 'PENDING' },
+        data: { status: d.approve ? 'APPROVED' : 'DECLINED', deciderId: req.user.id, decisionNote: d.note, decidedAt: new Date() },
+      });
+      if (!done.count) throw fail(409, 'This request is already decided.');
+      if (!d.approve) return;
+      // The decision rules were applied to the role in the request, so it must still be the current one.
+      const changed = await tx.user.updateMany({ where: { id: r.userId, role: r.fromRole }, data: { role: r.toRole, roleReviewedAt: new Date() } });
+      if (!changed.count) throw fail(409, 'The role has changed since this was requested. Decline it and file a new request.');
     });
-    if (!done.count) throw fail(409, 'This request is already decided.');
     if (d.approve) {
-      const u = await this.db.user.update({ where: { id: r.userId }, data: { role: r.toRole, roleReviewedAt: new Date() } });
+      const u = await this.db.user.findUniqueOrThrow({ where: { id: r.userId } });
       await this.sessions.revokeAll(u.id);
       if (PRIVILEGED.includes(r.toRole)) await this.audit.alert('privilege-escalation', 'high', `${u.username} was granted ${r.toRole} by ${req.user.username}.`);
     }
@@ -125,7 +143,14 @@ export class AdminController {
     const before = await this.db.user.findUnique({ where: { id: userId } });
     if (!before) throw fail(404, 'User not found.');
     await this.db.user.update({ where: { id: userId }, data: { roleReviewedAt: new Date(), ...(keep ? {} : { role: 'TECHNICIAN' }) } });
-    if (!keep) await this.sessions.revokeAll(userId);
+    if (!keep) {
+      await this.sessions.revokeAll(userId);
+      // A request filed earlier must not hand the revoked access straight back.
+      await this.db.roleRequest.updateMany({
+        where: { userId, status: 'PENDING' },
+        data: { status: 'DECLINED', deciderId: req.user.id, decisionNote: 'Closed by access review', decidedAt: new Date() },
+      });
+    }
     await this.log(req, keep ? 'access.confirmed' : 'access.revoked', { user: before.username, role: before.role });
     return {};
   }

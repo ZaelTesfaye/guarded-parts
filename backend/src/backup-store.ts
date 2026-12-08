@@ -19,6 +19,8 @@ export interface Entry {
   type: string;
   parent: string | null;
   sha256: string;
+  /** Newest audit entry at backup time. Kept offsite, it exposes entries deleted from the end of the log. */
+  logHead?: { id: number; hash: string; at: string };
 }
 
 export const backupKey = () => {
@@ -64,22 +66,30 @@ export async function store(entry: Entry, sealed: Buffer) {
   return true;
 }
 
-async function read(name: string): Promise<Buffer> {
+export async function read(name: string): Promise<Buffer> {
   if (!s3) return readFile(join(DIR, name));
   const o = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: name }));
   return Buffer.from(await o.Body!.transformToByteArray());
 }
 
-async function latestCatalog(): Promise<string | undefined> {
-  const names = s3
-    ? ((await s3.send(new ListObjectsV2Command({ Bucket: BUCKET }))).Contents ?? []).map((o) => o.Key!)
-    : await readdir(DIR);
+export async function latestCatalog(): Promise<string | undefined> {
+  const names: string[] = [];
+  if (s3) {
+    // One listing returns at most 1000 keys, oldest first, so every page has to be read.
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await s3.send(new ListObjectsV2Command({ Bucket: BUCKET, ContinuationToken }));
+      names.push(...(page.Contents ?? []).map((o) => o.Key!));
+      ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+  } else names.push(...(await readdir(DIR)));
   return names.filter((n) => n.endsWith('.json')).sort().pop(); // names start with an ISO timestamp
 }
 
 /** Rebuilds a data directory in `out` from the newest chain (offsite copy first). */
 export async function rebuild(work: string, out: string) {
   let name = await latestCatalog();
+  const newest = name?.replace(/[.]json$/, '') ?? '';
   const chain: Entry[] = [];
   while (name) {
     const entry = JSON.parse((await read(name)).toString()) as Entry;
@@ -98,5 +108,5 @@ export async function rebuild(work: string, out: string) {
     dirs.push(dir);
   }
   await run('pg_combinebackup', [...dirs, '-o', out]);
-  return chain.length;
+  return { count: chain.length, newest };
 }

@@ -38,20 +38,25 @@ const code = z.string().trim().min(6).max(20);
 async function breached(pw: string): Promise<boolean> {
   if (process.env.HIBP === 'off') return false;
   const h = createHash('sha1').update(pw).digest('hex').toUpperCase(); // required by the HIBP protocol
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let reason = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 1000));
     try {
       const r = await fetch(`https://api.pwnedpasswords.com/range/${h.slice(0, 5)}`, {
         headers: { 'Add-Padding': 'true' },
         signal: AbortSignal.timeout(5000),
       });
-      if (!r.ok) continue;
+      if (!r.ok) {
+        reason = `HTTP ${r.status}`;
+        continue;
+      }
       const hit = (await r.text()).split('\n').find((l) => l.startsWith(h.slice(5)));
       return !!hit && Number(hit.split(':')[1]) > 0;
-    } catch {
-      // retry once
+    } catch (e) {
+      reason = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).name;
     }
   }
-  new Logger('PasswordCheck').warn('Breach list unreachable; only the local rules were applied.');
+  new Logger('PasswordCheck').warn(`Breach list unreachable (${reason}); only the local rules were applied.`);
   return false;
 }
 
@@ -108,16 +113,38 @@ export class AuthController {
     return row;
   }
 
-  private async failedAttempt(user: User, ip: string, action: string) {
-    const u = await this.db.user.update({ where: { id: user.id }, data: { failedLogins: { increment: 1 } } });
-    await this.audit.record({ category: 'auth', action, result: 'failed', username: u.username, ip });
-    if (u.failedLogins >= LOCK_AFTER) {
-      await this.db.user.update({ where: { id: u.id }, data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) } });
-      await this.sessions.revokeAll(u.id);
-      await this.audit.record({ category: 'auth', action: 'account.locked', username: u.username, ip });
-      await this.audit.alert('failed-logins', 'high', `Account ${u.username} locked after ${LOCK_AFTER} failed attempts.`);
-      await this.mail.send(u.email, 'Your GuardedParts account is locked', 'Too many failed attempts. It unlocks in 15 minutes, or ask an administrator.');
+  /**
+   * The attempt is counted before it is judged, in one statement, so a burst of parallel requests
+   * cannot get more than LOCK_AFTER answers. A success gives the reservation back.
+   * `endSessions` is false where only the username is needed to reach this point, so that
+   * guessing at someone's password cannot sign them out.
+   */
+  private async attempt(user: User, ip: string, action: string, endSessions: boolean, check: () => Promise<boolean>) {
+    const event = { category: 'auth' as const, action, username: user.username, ip };
+    const reserved = await this.db.user.updateMany({
+      where: { id: user.id, failedLogins: { lt: LOCK_AFTER }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] },
+      data: { failedLogins: { increment: 1 } },
+    });
+    if (!reserved.count) {
+      await this.audit.record({ ...event, result: 'denied' });
+      return false;
     }
+    if (await check()) {
+      await this.db.user.updateMany({ where: { id: user.id, failedLogins: { gt: 0 } }, data: { failedLogins: { decrement: 1 } } });
+      return true;
+    }
+    await this.audit.record({ ...event, result: 'failed' });
+    const locked = await this.db.user.updateMany({
+      where: { id: user.id, failedLogins: { gte: LOCK_AFTER } },
+      data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MS) },
+    });
+    if (locked.count) {
+      if (endSessions) await this.sessions.revokeAll(user.id);
+      await this.audit.record({ ...event, action: 'account.locked', result: 'ok' });
+      await this.audit.alert('failed-logins', 'high', `Account ${user.username} locked after ${LOCK_AFTER} failed attempts.`);
+      await this.mail.send(user.email, 'Your GuardedParts account is locked', 'Too many failed attempts. It unlocks in 15 minutes, or ask an administrator.');
+    }
+    return false;
   }
 
   @Public() @Post('register')
@@ -127,7 +154,8 @@ export class AuthController {
     await assertHuman(d.captcha, 'register', clientIp(req));
     await assertGoodPassword(d.password, [d.username, d.email.split('@')[0], ...d.fullName.split(' ')]);
     const passwordHash = await hashPassword(d.password);
-    const taken = await this.db.user.findFirst({ where: { OR: [{ username: d.username }, { email: d.email }] } });
+    const taken = (await this.db.user.findFirst({ where: { OR: [{ username: d.username }, { email: d.email }] } }))
+      ?? (await this.db.retiredName.findUnique({ where: { hash: hmac(d.username) } }));
     if (taken) {
       // Same answer either way so accounts cannot be enumerated.
       await this.mail.send(d.email, 'GuardedParts registration', 'Someone tried to register with this email or username. If it was you, sign in or reset your password.');
@@ -176,15 +204,8 @@ export class AuthController {
       await this.audit.record({ category: 'auth', action: 'login', result: 'failed', username: d.username.slice(0, 32), ip });
       throw wrong;
     }
-    const ok = await verifyPassword(user.passwordHash, d.password);
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      await this.audit.record({ category: 'auth', action: 'login', result: 'denied', username: user.username, ip });
-      throw wrong;
-    }
-    if (!ok) {
-      await this.failedAttempt(user, ip, 'login');
-      throw wrong;
-    }
+    const valid = await verifyPassword(user.passwordHash, d.password);
+    if (!(await this.attempt(user, ip, 'login', false, async () => valid))) throw wrong;
     if (!user.active || !user.emailVerified) throw fail(403, 'Confirm your email first, or ask an administrator to enable the account.');
     await this.sessions.start(res, req, user.id, false);
     await this.audit.record({ category: 'auth', action: 'login.password', username: user.username, ip });
@@ -213,8 +234,8 @@ export class AuthController {
 
   private async completeMfa(req: Req, res: Response, method: string) {
     await this.db.session.update({ where: { id: req.session.id }, data: { revokedAt: new Date() } });
-    await this.sessions.start(res, req, req.user.id, true);
-    await this.db.user.update({ where: { id: req.user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+    await this.sessions.start(res, req, req.user.id, true, method === 'totp');
+    await this.db.user.update({ where: { id: req.user.id }, data: { failedLogins: 0, lastLoginAt: new Date() } });
     await this.audit.record({ category: 'auth', action: 'login', username: req.user.username, ip: clientIp(req), detail: { method } });
   }
 
@@ -233,18 +254,16 @@ export class AuthController {
     await this.limiter.hit(`mfa:${req.user.id}`, 10, 15 * 60_000);
     const enrolling = !req.user.totpEnabled;
     let method = 'totp';
-    let ok = await this.checkTotp(req.user, d.code);
-    if (!ok && !enrolling) {
+    const ok = await this.attempt(req.user, clientIp(req), 'login.mfa', true, async () => {
+      if (await this.checkTotp(req.user, d.code)) return true;
+      if (enrolling) return false;
       const used = await this.db.backupCode.updateMany({
         where: { userId: req.user.id, hash: hmac(d.code), usedAt: null }, data: { usedAt: new Date() },
       });
-      ok = used.count === 1;
       method = 'backup-code';
-    }
-    if (!ok) {
-      await this.failedAttempt(req.user, clientIp(req), 'login.mfa');
-      throw fail(401, 'That code is not valid.', 'BAD_CODE');
-    }
+      return used.count === 1;
+    });
+    if (!ok) throw fail(401, 'That code is not valid.', 'BAD_CODE');
     let backupCodes: string[] | undefined;
     if (enrolling) {
       await this.db.user.update({ where: { id: req.user.id }, data: { totpEnabled: true } });
@@ -259,10 +278,8 @@ export class AuthController {
   async stepUp(@Body() body: unknown, @Request() req: Req) {
     const d = parse(z.object({ code }).strict(), body);
     await this.limiter.hit(`mfa:${req.user.id}`, 10, 15 * 60_000);
-    if (!(await this.checkTotp(req.user, d.code))) {
-      await this.failedAttempt(req.user, clientIp(req), 'step-up');
+    if (!(await this.attempt(req.user, clientIp(req), 'step-up', true, () => this.checkTotp(req.user, d.code))))
       throw fail(400, 'That code is not valid.');
-    }
     await this.db.session.update({ where: { id: req.session.id }, data: { mfaAt: new Date() } });
     return {};
   }
@@ -279,11 +296,8 @@ export class AuthController {
     const d = parse(z.object({ username: z.string().max(64), password }).strict(), body);
     await this.limiter.hit(`recover:${clientIp(req)}`, 5, 3_600_000);
     const user = await this.db.user.findUnique({ where: { username: d.username.toLowerCase() } });
-    if (user && (!user.lockedUntil || user.lockedUntil < new Date())) {
-      if (await verifyPassword(user.passwordHash, d.password))
-        await this.sendToken(user, 'mfa-reset', 'mfa-reset', 'Reset your GuardedParts two-step sign-in');
-      else await this.failedAttempt(user, clientIp(req), 'mfa.recover');
-    }
+    if (user && (await this.attempt(user, clientIp(req), 'mfa.recover', false, () => verifyPassword(user.passwordHash, d.password))))
+      await this.sendToken(user, 'mfa-reset', 'mfa-reset', 'Reset your GuardedParts two-step sign-in');
     return { message: 'If the details are right, a reset link is on its way to your email.' };
   }
 
@@ -327,7 +341,7 @@ export class AuthController {
         ok = used.count === 1;
       }
       if (!ok) {
-        if (d.code) await this.failedAttempt(u, clientIp(req), 'password.reset');
+        if (d.code) await this.audit.record({ category: 'auth', action: 'password.reset', result: 'failed', username: u.username, ip: clientIp(req) });
         throw fail(400, 'Enter a current authenticator code or a backup code.');
       }
     }
@@ -418,8 +432,8 @@ export class AuthController {
       response: body, expectedChallenge: req.session.challenge ?? '', expectedOrigin: origin(), expectedRPID: rpID(),
       credential: { id: k.id, publicKey: new Uint8Array(k.publicKey), counter: k.counter }, requireUserVerification: true,
     }).catch(() => null);
-    if (!k || !v || !v.verified) {
-      await this.failedAttempt(req.user, clientIp(req), 'login.passkey');
+    const matched = !!k && !!v && v.verified;
+    if (!(await this.attempt(req.user, clientIp(req), 'login.passkey', true, async () => matched)) || !k || !v) {
       throw fail(401, 'That did not match. Use your authenticator code.', 'BAD_CODE');
     }
     await this.db.passkey.update({ where: { id: k.id }, data: { counter: v.authenticationInfo.newCounter } });
