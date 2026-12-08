@@ -30,6 +30,8 @@ Administrators can start any job from the Backups page. Every job and failure is
 
 - Encrypted with AES-256-GCM **before** leaving the worker, so copies are protected at rest and in transit. The database connection used to take the backup is TLS.
 - Only the worker can reach backup storage; only Administrators can start jobs.
+- Each backup records the newest audit entry offsite. The next backup checks it still exists, which exposes entries deleted from the end of the log.
+- The restore test fails if the offsite copy is older than the newest backup.
 - **Limit of this project:** the object store runs on the same computer. For real use, point `OFFSITE_ENDPOINT` to an HTTPS S3 service in another building or cloud region.
 - **Datasheets** (`uploads` volume, already encrypted) are not in the database backup. Copy the volume daily: `docker run --rm -v guardedparts_uploads:/u -v "$PWD/backups:/out" postgres:17-bookworm tar -czf /out/uploads.tar.gz -C /u .`
 
@@ -39,7 +41,7 @@ Use when the database is lost, corrupted or encrypted by an attacker.
 
 1. Declare the incident (`incident-response.md`).
 2. Make sure `.env` and `certs/` are present (from the sealed offline copy if the computer is new).
-3. Run `bash scripts/restore.sh` (for staging: `bash scripts/restore.sh .env.staging guardedparts-staging`). It stops the application, keeps the damaged data in a side volume, rebuilds from the offsite copy and starts again.
+3. Run `bash scripts/restore.sh` (for staging: `bash scripts/restore.sh .env.staging guardedparts-staging`). It first rebuilds from the offsite copy into a separate volume, so a failed restore changes nothing; only then does it stop the application, keep the damaged data in a time-stamped volume, switch and start again.
 4. Sign in as Auditor and press *Check integrity*. As Store Manager, spot-check stock counts.
 5. Re-enter movements made after the restore point from paper slips.
 6. Record the time taken and compare with the RTO.
@@ -52,7 +54,7 @@ Use when the database is lost, corrupted or encrypted by an attacker.
 
 ## Redundancy
 
-Two application instances run behind the proxy and either can serve all requests. The database, proxy and host are single points of failure; a production deployment needs a standby database and a second host.
+Two application instances run behind the proxy and either can serve all requests. A restarted instance rejoins within about 10 seconds; if the other stops inside that window, some requests fail. The database, proxy and host are single points of failure; a production deployment needs a standby database and a second host.
 
 ## Secure disposal of media
 

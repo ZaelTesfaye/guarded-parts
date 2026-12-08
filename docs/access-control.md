@@ -30,6 +30,9 @@ The single source of truth is `backend/src/policy.ts`. The server checks it on e
 3. Nobody can decide a request they filed or that affects them.
 4. On approval the role changes, the user's sessions end, and privileged grants raise an alert.
 5. Request, decision, decider and reason are kept in the request table and the audit log.
+6. One request per user can be waiting. It is refused if the user's role changed after it was filed, and an access review that revokes a role closes it.
+
+Protection of oversight: an Administrator cannot disable a Security Auditor (another Auditor must remove the role first), and disabling any privileged account raises an alert. An erased username can never be registered again.
 
 Emergency: if the only Auditor is unavailable, privileged changes wait. Keep two Auditor accounts held by different people to avoid this.
 

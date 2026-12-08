@@ -51,4 +51,4 @@ Release steps:
 3. `bash scripts/deploy.sh` for production: takes a backup, proves it restores, keeps the previous images, deploys, checks health.
 4. Roll back with `bash scripts/rollback.sh` (automatic if the health check fails).
 
-Reproducible builds: source in git, exact dependency versions in `package-lock.json`, `npm ci` inside the image builds, base images pinned by version.
+Reproducible builds: source in git, exact dependency versions in `package-lock.json`, `npm ci` inside the image builds, base images pinned by digest.

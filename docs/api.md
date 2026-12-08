@@ -6,7 +6,7 @@ Base address `https://localhost:8443`. All bodies are JSON unless noted. Only th
 
 - **Session:** `__Host-access` cookie (HttpOnly, Secure, SameSite=Strict, 10 minutes). Every route needs a session that has passed MFA unless marked *public* or *before MFA*.
 - **CSRF:** every POST, PUT and DELETE with a session must send the `__Host-csrf` cookie value in `X-CSRF-Token`. A foreign `Origin` header is refused.
-- **Step-up:** routes marked *step-up* need an authenticator code entered within the last 5 minutes (`403 STEP_UP`).
+- **Step-up:** routes marked *step-up* need an authenticator code entered within the last 5 minutes (`403 STEP_UP`). A backup code or fingerprint sign-in does not count.
 - **Limits:** JSON bodies 100 KB, uploads 2 MB, proxy cap 3 MB; 600 requests per minute per address in the application, 20 per second at the proxy.
 - **Errors:** `400` invalid input, `401` not signed in, `403` not allowed, `404` not found, `409` conflicts with current state, `413` too large, `429` too many, `500` generic message with a reference number.
 
