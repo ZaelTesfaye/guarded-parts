@@ -106,7 +106,7 @@ async function signIn(user) {
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
 }
 const signOut = async () => {
-  await page.locator('header').getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('#sidebar').getByRole('button', { name: 'Sign out', exact: true }).click();
   await heading('Sign in');
 };
 
@@ -189,6 +189,7 @@ await check(['6.3-1'], 'every user can open the awareness guidance', async () =>
   await audit('guidance');
   await shot('10-guidance');
   await page.setViewportSize({ width: 390, height: 780 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
   await nav('Parts');
   await heading('Parts');
   await shot('11-mobile-parts');
@@ -207,6 +208,7 @@ await check('1.1-2', 'administrator interface has users and backups but no stock
   await audit('backups');
   await shot('12-backups');
   await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await audit('backups dark');
   await shot('13-dark');
 });
