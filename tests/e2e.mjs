@@ -114,7 +114,9 @@ const users = {};
 async function nextCode(u) {
   for (;;) {
     const now = Math.floor(Date.now() / 30000);
-    const step = Math.max((u.lastStep ?? 0) + 1, now - 1);
+    // The previous step is still accepted, but not if the window is about to roll over while the request travels.
+    const oldest = Date.now() % 30000 < 24000 ? now - 1 : now;
+    const step = Math.max((u.lastStep ?? 0) + 1, oldest);
     if (step <= now + 1) {
       u.lastStep = step;
       return totp(u.secret, step);
@@ -211,7 +213,7 @@ await check(['1.3-4', '4.4-1'], 'HTTP redirects to HTTPS; TLS 1.3 used; TLS 1.1 
 });
 
 // ---------------- every endpoint requires authentication
-const PUBLIC = ['GET health', ...['register', 'verify-email', 'login', 'mfa/recover', 'mfa/reset', 'password/forgot', 'password/reset', 'refresh', 'phish-click'].map((p) => `POST auth/${p}`)];
+const PUBLIC = ['GET health', 'GET auth/challenge', ...['register', 'verify-email', 'login', 'mfa/recover', 'mfa/reset', 'password/forgot', 'password/reset', 'refresh', 'phish-click'].map((p) => `POST auth/${p}`)];
 const routes = [...new Set([...dc(['logs', 'api']).matchAll(/Mapped \{\/api\/([^,]+), (\w+)\}/g)].map((m) => `${m[2]} ${m[1]}`))];
 await check(['4.5-1', '1.1-2'], `all ${routes.length - PUBLIC.length} non-public routes reject anonymous callers`, async () => {
   assert.ok(routes.length > 40, `only ${routes.length} routes found`);
@@ -397,6 +399,11 @@ await check('4.4-1', 'uploaded files and authenticator secrets are encrypted at 
   assert.ok(!head.includes('89504e470d0a1a0a'), 'file stored in clear');
   assert.ok(!sql(`SELECT "totpSecret" FROM "User" WHERE "totpSecret" IS NOT NULL`).includes(tech.secret));
 });
+await check('4.4-1', 'names and email addresses are encrypted in the database and readable in the application', async () => {
+  const stored = sql(`SELECT "fullName"||'|'||email FROM "User"`).split('\n');
+  assert.ok(stored.every((r) => /^enc:[A-Za-z0-9+/=]+\|enc:[A-Za-z0-9+/=]+$/.test(r)), 'personal data stored in clear');
+  assert.equal((await ok(tech, 'GET', 'account')).user.fullName, 'Samuel Tadesse');
+});
 
 // ---------------- errors
 await check(['4.2-1', '4.2-2'], 'users get a generic message with a reference; detail stays in server logs', async () => {
@@ -416,7 +423,23 @@ await check(['4.2-1', '4.2-2'], 'users get a generic message with a reference; d
 // ---------------- registration and recovery
 clearLimits();
 const meron = { name: 'meron.alemu', email: 'meron.alemu@example.com', password: pw.first, role: 'TECHNICIAN' };
-const register = (extra) => new Client().req('POST', 'auth/register', { username: meron.name, email: meron.email, fullName: 'Meron Alemu', password: meron.password, ...extra });
+/** Solves the built-in CAPTCHA the way the registration page does. */
+async function captcha() {
+  const c = (await new Client().req('GET', 'auth/challenge')).body;
+  for (let n = 0; ; n++)
+    if (crypto.createHash('sha256').update(`${c.salt}:${n}`).digest().readUInt32BE(0) >>> (32 - c.bits) === 0) return `${c.salt}.${c.expires}.${c.signature}.${n}`;
+}
+const register = async (extra) => new Client().req('POST', 'auth/register',
+  { username: meron.name, email: meron.email, fullName: 'Meron Alemu', password: meron.password, captcha: await captcha(), ...extra });
+await check('1.2-3', 'registration needs a solved, single-use challenge', async () => {
+  const bot = { username: 'bot.account', email: 'bot@example.com', password: pw.first };
+  assert.equal((await register({ ...bot, captcha: undefined })).status, 400, 'no answer accepted');
+  assert.equal((await register({ ...bot, captcha: 'forged.9999999999999.abc.1' })).status, 400, 'forged challenge accepted');
+  const once = await captcha();
+  assert.equal((await register({ ...bot, captcha: once })).status, 201);
+  assert.equal((await register({ ...bot, captcha: once })).status, 400, 'challenge reused');
+  clearLimits();
+});
 await check('1.2-1', 'registration takes only four fields; a role cannot be self-assigned', async () => {
   assert.equal((await register({ role: 'ADMIN' })).status, 400);
   assert.equal((await register({ username: 'system' })).status, 400);
@@ -517,12 +540,14 @@ await check(['1.3-6', '4.5-2'], 'login, password-reset and registration endpoint
   const hammer = async (path, body, limit) => {
     clearLimits();
     let status;
-    for (let i = 0; i <= limit; i++) status = (await new Client().req('POST', path, body(i))).status;
+    for (let i = 0; i <= limit; i++) status = (await new Client().req('POST', path, await body(i))).status;
     assert.equal(status, 429, `${path} not limited after ${limit}`);
   };
   await hammer('auth/login', () => ({ username: 'nobody.here', password: 'x' }), 20);
   await hammer('auth/password/forgot', () => ({ email: 'nobody@example.com' }), 5);
-  await hammer('auth/register', () => ({ username: 'zz.limit', email: 'zz@example.com', fullName: 'Zed Zed', password: 'short' }), 5);
+  // A taken username, so nothing is created: refused passwords have a separate, larger allowance.
+  await hammer('auth/register', async () => ({ username: keeper.name, email: 'zz@example.com', fullName: 'Zed Zed', password: pw.first, captcha: await captcha() }), 5);
+  await hammer('auth/register', () => ({ username: 'zz.limit', email: 'zz@example.com', fullName: 'Zed Zed', password: 'short' }), 30);
   clearLimits();
 });
 await check('4.5-2', 'request bodies are size limited at the API and the proxy', async () => {
@@ -545,7 +570,10 @@ await check(['1.4-1', '1.4-2'], 'opaque tokens in HttpOnly Secure SameSite=Stric
   assert.equal(sql(`SELECT count(*) FROM "Session" WHERE "accessHash"='${hash}'`), '1');
   assert.equal(sql(`SELECT count(*) FROM "Session" WHERE "accessHash"='${c.jar['__Host-access']}'`), '0');
   const web = ['frontend/src/api.ts', 'frontend/src/main.tsx', 'frontend/src/ui.tsx', ...fs.readdirSync('frontend/src/pages').map((f) => `frontend/src/pages/${f}`)];
-  for (const f of web) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /localStorage|sessionStorage/, f);
+  // The one thing kept in browser storage is the light or dark display preference.
+  for (const f of web)
+    for (const line of fs.readFileSync(f, 'utf8').split('\n').filter((l) => /localStorage|sessionStorage/.test(l)))
+      assert.match(line, /^(?!.*sessionStorage).*localStorage(\.(get|set)Item\('theme'|\.theme\b)/, `${f}: ${line.trim()}`);
 });
 await check('1.4-6', 'session identifier changes at MFA (no fixation) and the old one is dead', async () => {
   const c = new Client();
@@ -743,6 +771,7 @@ const backupJob = async (type) => {
 let full;
 await check('3-1', 'full and incremental backups run on a schedule and on demand', async () => {
   assert.ok(Number(sql(`SELECT count(*) FROM "BackupRun" WHERE "requestedBy"='schedule' AND type='full' AND status='ok'`)) > 0, 'no scheduled backup');
+  assert.equal((await upload(png, 'sheet.png', 'image/png')).status, 201);
   full = await backupJob('full');
   await ok(keeper, 'POST', `parts/${partId}/movements`, { kind: 'RECEIVE', quantity: 1, note: 'After full', reference: '' }).catch(async () => { await signIn(keeper); });
   await backupJob('incremental');
@@ -774,7 +803,7 @@ await check('3-4', 'only administrators manage backups; the web application cann
 });
 await check(['3-5', '6.2-2'], 'restore test rebuilds a database from the offsite copy and queries it', async () => {
   const r = await backupJob('restore-test');
-  assert.match(r.message, /Restored \d+ backup\(s\): \d+ parts/);
+  assert.match(r.message, /Restored \d+ backup\(s\): \d+ parts.*[1-9]\d* uploaded file/);
 });
 await check('3-6', 'backup and restore operations are in the audit log', async () => {
   for (const a of ['backup.requested.full', 'backup.full', 'backup.incremental', 'restore.test']) logged(a);
@@ -811,7 +840,7 @@ await check('6.2-3', 'the service keeps answering while one application instance
   await healthy();
   logged('shutdown');
 });
-await check('1.2-3', 'with a reCAPTCHA secret set, a forged token is refused; without keys production fails closed', async () => {
+await check('1.2-3', 'with a reCAPTCHA secret set, a forged token is refused', async () => {
   const attempt = async (env2) => {
     dc(['up', '-d', '--force-recreate', '--no-deps', 'api'], { env: env2 });
     await sleep(4000);
@@ -822,7 +851,6 @@ await check('1.2-3', 'with a reCAPTCHA secret set, a forged token is refused; wi
   const forged = await attempt({ RECAPTCHA_SECRET: 'invalid-test-secret' });
   assert.equal(forged.status, 400, forged.text);
   assert.match(forged.body.message, /automated-use/);
-  assert.equal((await attempt({ CAPTCHA: 'on' })).status, 503);
 });
 await check(['2.2-1', '2.5-1'], 'startup, shutdown, configuration change, service failure and security alerts are logged', async () => {
   for (const a of ['startup', 'shutdown', 'security.alert']) logged(a);

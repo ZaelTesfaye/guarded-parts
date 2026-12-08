@@ -21,6 +21,8 @@ export interface Entry {
   sha256: string;
   /** Newest audit entry at backup time. Kept offsite, it exposes entries deleted from the end of the log. */
   logHead?: { id: number; hash: string; at: string };
+  /** The uploaded datasheets as they were at backup time. */
+  uploads?: { file: string; sha256: string };
 }
 
 export const backupKey = () => {
@@ -51,14 +53,16 @@ export async function ensureBucket() {
 }
 
 /** Writes the local copy, then the immutable offsite copy. Returns whether offsite succeeded. */
-export async function store(entry: Entry, sealed: Buffer) {
+export async function store(entry: Entry, sealed: Buffer, uploads: Buffer) {
   const catalog = JSON.stringify(entry);
   await mkdir(DIR, { recursive: true });
   await writeFile(join(DIR, entry.file), sealed, { mode: 0o600 });
+  await writeFile(join(DIR, entry.uploads!.file), uploads, { mode: 0o600 });
   await writeFile(join(DIR, `${entry.file}.json`), catalog, { mode: 0o600 });
   if (!s3) return false;
   const retain = new Date(Date.now() + LOCK_DAYS * 86_400_000);
-  for (const [Key, Body] of [[entry.file, sealed], [`${entry.file}.json`, Buffer.from(catalog)]] as const) {
+  // The catalog goes last, so its presence means the copy is complete.
+  for (const [Key, Body] of [[entry.file, sealed], [entry.uploads!.file, uploads], [`${entry.file}.json`, Buffer.from(catalog)]] as const) {
     await s3.send(new PutObjectCommand({
       Bucket: BUCKET, Key, Body, ObjectLockMode: 'COMPLIANCE', ObjectLockRetainUntilDate: retain, ChecksumAlgorithm: 'SHA256',
     }));
@@ -87,7 +91,7 @@ export async function latestCatalog(): Promise<string | undefined> {
 }
 
 /** Rebuilds a data directory in `out` from the newest chain (offsite copy first). */
-export async function rebuild(work: string, out: string) {
+export async function rebuild(work: string, out: string, uploadsOut = join(work, 'uploads')) {
   let name = await latestCatalog();
   const newest = name?.replace(/[.]json$/, '') ?? '';
   const chain: Entry[] = [];
@@ -108,5 +112,13 @@ export async function rebuild(work: string, out: string) {
     dirs.push(dir);
   }
   await run('pg_combinebackup', [...dirs, '-o', out]);
-  return { count: chain.length, newest };
+  await mkdir(uploadsOut, { recursive: true });
+  const { uploads } = chain[chain.length - 1];
+  if (uploads) {
+    const sealed = await read(uploads.file);
+    if (sha256(sealed) !== uploads.sha256) throw new Error(`Checksum mismatch for ${uploads.file}`);
+    await writeFile(join(work, 'uploads.tar.gz'), decrypt(sealed, backupKey()));
+    await run('tar', ['-xzf', join(work, 'uploads.tar.gz'), '-C', uploadsOut, '--no-overwrite-dir']);
+  }
+  return { count: chain.length, newest, files: (await readdir(uploadsOut)).length };
 }

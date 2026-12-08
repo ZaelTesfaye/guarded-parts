@@ -12,17 +12,18 @@
 
 ## Contacts
 
-Fill in before going live.
+Names and addresses below are the demonstration accounts. **Phone numbers are still to be filled in**, and the people replaced with real staff, before real use.
 
-| Who | Name | Phone | Email |
+| Who | Name | Phone | Email or web |
 |---|---|---|---|
-| Incident lead | | | |
-| Deputy incident lead | | | |
-| System Administrator | | | |
-| Store Manager | | | |
-| Operations management | | | |
-| Ethiopian Communications Authority (data breaches) | | | |
-| INSA and police (computer crime) | | | |
+| Incident lead | Sara Mekonnen | to be filled | sara.auditor@guardedparts.local |
+| Deputy incident lead | Hana Bekele | to be filled | hana.manager@guardedparts.local |
+| System Administrator | Abel Tesfaye | to be filled | abel.admin@guardedparts.local |
+| Store Manager | Hana Bekele | to be filled | hana.manager@guardedparts.local |
+| Operations management | to be named | to be filled | to be filled |
+| Ethiopian Communications Authority (data breaches) | | confirm on the website | https://eca.et |
+| INSA, Ethio-CERT (cyber incidents) | | confirm on the website | https://ethiocert.insa.gov.et |
+| Police (computer crime) | | local station | |
 
 ## Severity and escalation
 

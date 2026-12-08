@@ -18,6 +18,9 @@ function send(method: string, path: string, body?: unknown) {
     credentials: 'same-origin',
     headers: { 'X-CSRF-Token': csrf(), ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
     body: form ? body : body ? JSON.stringify(body) : undefined,
+  }).catch(() => {
+    // The browser's own message ("Failed to fetch") tells the person nothing.
+    throw new ApiError(0, 'Cannot reach the server. Wait a few seconds and try again.');
   });
 }
 

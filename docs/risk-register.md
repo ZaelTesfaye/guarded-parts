@@ -13,8 +13,8 @@ Likelihood and impact: 1 (low) to 5 (high). Score = likelihood × impact. Status
 | R7 | Encryption keys lost (backups unreadable) | 2 | 5 | 10 | Keep `.env` and `certs/` copies sealed offline | Admin | Open: procedural |
 | R8 | Secrets exposed through the environment file | 2 | 5 | 10 | `.env` ignored by git, secret scan in CI | Developer | Mitigated; use a secrets manager in a real deployment |
 | R9 | Vulnerable dependency | 3 | 3 | 9 | Lock files, `npm audit`, weekly CI | Developer | Monitored; moderate findings remain in test tooling only |
-| R10 | Database files unencrypted on disk if the computer is stolen | 2 | 4 | 8 | Sensitive fields encrypted; require full-disk encryption (BitLocker) on the host | Admin | Open: host setting |
+| R10 | Database files readable if the computer is stolen | 2 | 4 | 8 | Names, emails, secrets and log detail encrypted; require full-disk encryption (BitLocker) on the host | Admin | Open: host setting |
 | R11 | Someone who knows a username keeps that account locked with wrong passwords | 3 | 3 | 9 | Rate limits per address; existing sessions are not ended; alert on every lock; administrator unlock | Admin | Accepted: the requirement asks for lockout after repeated failures |
-| R11 | Bot sign-ups while reCAPTCHA keys are not configured | 3 | 2 | 6 | Email verification and 5 per hour limit | Admin | Open until keys are added |
+| R14 | Automated sign-ups | 3 | 2 | 6 | Built-in proof-of-work check, email confirmation, 5 accounts per hour per address | Admin | Mitigated; add reCAPTCHA v3 keys for stronger bot scoring |
 | R12 | Denial of service | 3 | 3 | 9 | Proxy and application rate limits, size limits, two instances | Admin | Partly mitigated |
 | R13 | Certificates expire (825 days) | 2 | 3 | 6 | Regenerate and redeploy before expiry | Admin | Calendar reminder: March 2029 |

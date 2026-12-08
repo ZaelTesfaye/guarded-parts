@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { Audit, Db } from './core';
-import { chainHash, decrypt, encrypt, firstBroken, key } from './crypto';
+import { chainHash, decrypt, encrypt, firstBroken, key, reveal } from './crypto';
 import { Allow, Req, clientIp, fail, idParam, parse } from './http';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -68,7 +68,7 @@ export class StockController {
 
   private async names() {
     const users = await this.db.user.findMany({ select: { id: true, fullName: true } });
-    return new Map(users.map((u) => [u.id, u.fullName]));
+    return new Map(users.map((u) => [u.id, reveal(u.fullName)]));
   }
 
   @Allow('parts.read') @Get('parts')

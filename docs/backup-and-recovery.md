@@ -5,15 +5,15 @@
 | System | RPO (data we may lose) | RTO (time to be back) |
 |---|---|---|
 | Database (stock, users, logs) | 1 hour | 2 hours |
-| Uploaded datasheets | 24 hours | 1 working day |
+| Uploaded datasheets | 1 hour (copied with every database backup) | 2 hours |
 | Application and configuration | none (in git, secrets kept offline) | 1 hour |
 
 ## Schedule (automatic, `backend/src/worker.ts`)
 
 | Job | Frequency |
 |---|---|
-| Full database backup | every 24 hours |
-| Incremental (PostgreSQL 17 `pg_basebackup --incremental`) | every hour |
+| Full database backup and uploaded files | every 24 hours |
+| Incremental (PostgreSQL 17 `pg_basebackup --incremental`) and uploaded files | every hour |
 | Restore test from the offsite copy | every 7 days |
 | Local disposal | backups older than 14 days (the newest chain is always kept) |
 | Offsite retention lock | 30 days, compliance mode |
@@ -33,7 +33,7 @@ Administrators can start any job from the Backups page. Every job and failure is
 - Each backup records the newest audit entry offsite. The next backup checks it still exists, which exposes entries deleted from the end of the log.
 - The restore test fails if the offsite copy is older than the newest backup.
 - **Limit of this project:** the object store runs on the same computer. For real use, point `OFFSITE_ENDPOINT` to an HTTPS S3 service in another building or cloud region.
-- **Datasheets** (`uploads` volume, already encrypted) are not in the database backup. Copy the volume daily: `docker run --rm -v guardedparts_uploads:/u -v "$PWD/backups:/out" postgres:17-bookworm tar -czf /out/uploads.tar.gz -C /u .`
+- **Datasheets** are encrypted by the application, copied with every backup, encrypted again with the backup key, and restored by the same script.
 
 ## Disaster recovery procedure
 
@@ -46,6 +46,8 @@ Use when the database is lost, corrupted or encrypted by an attacker.
 5. Re-enter movements made after the restore point from paper slips.
 6. Record the time taken and compare with the RTO.
 
+A release that changes how data is stored is undone by restoring the backup `scripts/deploy.sh` takes first, not by rolling back the program alone.
+
 ## Test record
 
 | Date | Test | Result |
@@ -54,7 +56,8 @@ Use when the database is lost, corrupted or encrypted by an attacker.
 
 ## Redundancy
 
-Two application instances run behind the proxy and either can serve all requests. A restarted instance rejoins within about 10 seconds; if the other stops inside that window, some requests fail. The database, proxy and host are single points of failure; a production deployment needs a standby database and a second host.
+Two application instances run behind the proxy and either can serve all requests. A restarted instance rejoins within about 10 seconds; if the other stops inside that window, some requests fail. 
+**Where redundancy is required.** The application tier is redundant because a failed or restarting instance must not stop work. The database, proxy and host are not: the 2 hour RTO is met by restoring from backup, so a standby is not required at this scale. This holds only while the offsite copy survives the loss of the host, which means it must be on separate hardware in real use. Add a standby database and a second host if the RTO ever drops below the time a restore takes.
 
 ## Secure disposal of media
 

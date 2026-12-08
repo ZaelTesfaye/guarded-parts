@@ -84,3 +84,29 @@ describe('offsite catalog', () => {
     send.mockRestore();
   });
 });
+
+describe('built-in CAPTCHA', () => {
+  const { createHash } = require('node:crypto');
+  const { solves } = require('../src/policy');
+  it('accepts only a number that was actually searched for', () => {
+    let nonce = 0;
+    while (createHash('sha256').update(`salt:${nonce}`).digest().readUInt32BE(0) >>> 24 !== 0) nonce++;
+    expect(solves('salt', String(nonce), 8)).toBe(true);
+    expect(solves('salt', String(nonce), 32)).toBe(false);
+  });
+});
+
+describe('personal data at rest', () => {
+  const { reveal, sealEmail, sealName } = require('../src/crypto');
+  beforeAll(() => {
+    process.env.PII_KEY = Buffer.alloc(32, 7).toString('base64');
+    process.env.HMAC_KEY ??= Buffer.alloc(32, 9).toString('base64');
+  });
+  it('hides names and addresses, and keeps addresses searchable', () => {
+    expect(sealName('Meron Alemu')).not.toContain('Meron');
+    expect(sealName('Meron Alemu')).not.toBe(sealName('Meron Alemu'));
+    expect(sealEmail('a@b.et')).toBe(sealEmail('a@b.et'));
+    expect(reveal(sealEmail('a@b.et'))).toBe('a@b.et');
+    expect(reveal('Erased user')).toBe('Erased user');
+  });
+});

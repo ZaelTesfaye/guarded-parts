@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import nodemailer from 'nodemailer';
-import { chainHash, encryptText, key } from './crypto';
+import { chainHash, encryptText, key, reveal } from './crypto';
 
 @Injectable()
 export class Db extends PrismaClient implements OnModuleInit {
@@ -85,7 +85,7 @@ export class Audit {
 
   async notify(roles: ('AUDITOR' | 'ADMIN')[], subject: string, text: string) {
     const people = await this.db.user.findMany({ where: { role: { in: roles }, active: true } });
-    for (const p of people) await this.mail.send(p.email, subject, text);
+    for (const p of people) await this.mail.send(reveal(p.email), subject, text);
     this.log.warn(subject);
   }
 }

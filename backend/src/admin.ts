@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req as Request } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, Db, Mailer, auditFields } from './core';
-import { decryptText, firstBroken, hmac, key, randomToken, sha256 } from './crypto';
+import { decryptText, firstBroken, hmac, key, randomToken, reveal, sha256 } from './crypto';
 import { Allow, Req, Sessions, StepUp, clientIp, fail, idParam, parse } from './http';
 import { PRIVILEGED, can, roleDecisionError } from './policy';
 
@@ -25,6 +25,8 @@ export class AdminController {
     const days = (d: Date) => (now - d.getTime()) / 86_400_000;
     return rows.map((u) => ({
       ...u,
+      fullName: reveal(u.fullName),
+      email: reveal(u.email),
       reviewDue: days(u.roleReviewedAt) > 90,
       stale: u.active && days(u.lastLoginAt ?? u.createdAt) > 90,
     }));
@@ -80,7 +82,7 @@ export class AdminController {
     const rows = await this.db.roleRequest.findMany({
       where: all ? {} : { OR: [{ userId: req.user.id }, { requesterId: req.user.id }] }, orderBy: { id: 'desc' }, take: 100,
     });
-    const names = new Map((await this.db.user.findMany()).map((u) => [u.id, u.fullName]));
+    const names = new Map((await this.db.user.findMany()).map((u) => [u.id, reveal(u.fullName)]));
     return rows.map((r) => ({
       ...r, user: names.get(r.userId), requester: names.get(r.requesterId), decider: r.deciderId ? names.get(r.deciderId) : null,
       canDecide: r.status === 'PENDING' && !roleDecisionError(req.user, r),
@@ -202,7 +204,7 @@ export class AdminController {
     for (const p of people) {
       const token = randomToken();
       await this.db.emailToken.create({ data: { userId: p.id, purpose: 'phish', hash: sha256(token), expiresAt: new Date(Date.now() + 30 * 86_400_000) } });
-      await this.mail.send(p.email, 'Action required: your account will be suspended today',
+      await this.mail.send(reveal(p.email), 'Action required: your account will be suspended today',
         `Your account shows unusual activity. Confirm your password within 2 hours:
 
 ${process.env.APP_ORIGIN}/caught#${token}

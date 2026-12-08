@@ -14,6 +14,7 @@ Base address `https://localhost:8443`. All bodies are JSON unless noted. Only th
 
 | Endpoint | Access | Purpose |
 |---|---|---|
+| `GET /api/auth/challenge` | public | Built-in CAPTCHA challenge for registration |
 | `POST /api/auth/register` | public, 5 per hour | Create a Technician account (name, username, email, password) |
 | `POST /api/auth/verify-email` | public | Activate with the emailed token |
 | `POST /api/auth/login` | public, 20 per 15 min | Password step |

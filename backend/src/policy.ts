@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Role } from '@prisma/client';
 
 /** Least privilege: each permission lists exactly the roles that need it. */
@@ -62,3 +63,8 @@ export function passwordProblems(pw: string, context: string[] = []): string[] {
     problems.push('Do not include your name, username or email.');
   return problems;
 }
+
+/** Self-hosted CAPTCHA: a registration must show it spent computing time on a challenge from this server. */
+export const CAPTCHA_BITS = 16;
+export const solves = (salt: string, nonce: string, bits = CAPTCHA_BITS) =>
+  createHash('sha256').update(`${salt}:${nonce}`).digest().readUInt32BE(0) >>> (32 - bits) === 0;

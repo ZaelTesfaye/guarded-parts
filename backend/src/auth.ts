@@ -10,12 +10,12 @@ import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { Audit, Db, Mailer } from './core';
-import { decryptText, encryptText, hmac, key, randomToken, sha256 } from './crypto';
+import { decryptText, encryptText, hmac, key, randomToken, reveal, sealEmail, sealName, sha256 } from './crypto';
 import {
   ACCESS_MS, Allow, BeforeMfa, Public, RateLimiter, Req, Sessions, StepUp, clearSessionCookies, clientIp, fail, parse,
   setSessionCookies,
 } from './http';
-import { passwordProblems, permissionsOf } from './policy';
+import { CAPTCHA_BITS, passwordProblems, permissionsOf, solves } from './policy';
 
 const LOCK_AFTER = 5;
 const LOCK_MS = 15 * 60_000;
@@ -66,11 +66,16 @@ async function assertGoodPassword(pw: string, context: string[]) {
   if (await breached(pw)) throw fail(400, 'This password appears in known data breaches. Choose a different one.');
 }
 
-async function assertHuman(token: string | undefined, action: string, ip: string) {
+const CAPTCHA_MS = 10 * 60_000;
+const notHuman = () => fail(400, 'The automated-use check failed. Try again.');
+
+/** reCAPTCHA v3 when its keys are configured, otherwise the built-in proof-of-work challenge. Never skipped. */
+async function assertHuman(token: string | undefined, action: string, ip: string, limiter: RateLimiter) {
   const secret = process.env.RECAPTCHA_SECRET;
   if (!secret) {
-    if (process.env.NODE_ENV === 'production' && process.env.CAPTCHA !== 'off')
-      throw fail(503, 'Registration is not configured.');
+    const [salt, expires, signature, nonce] = (token ?? '').split('.');
+    if (!nonce || signature !== hmac(`captcha:${salt}:${expires}`) || Number(expires) < Date.now() || !solves(salt, nonce)) throw notHuman();
+    await limiter.hit(`captcha:${salt}`, 1, CAPTCHA_MS).catch(() => { throw notHuman(); }); // each challenge works once
     return;
   }
   const r = await fetch('https://www.google.com/recaptcha/api/siteverify', {
@@ -79,14 +84,14 @@ async function assertHuman(token: string | undefined, action: string, ip: string
     signal: AbortSignal.timeout(5000),
   });
   const v = (await r.json()) as { success: boolean; score: number; action: string };
-  if (!v.success || v.score < 0.5 || v.action !== action) throw fail(400, 'The automated-use check failed. Try again.');
+  if (!v.success || v.score < 0.5 || v.action !== action) throw notHuman();
 }
 
 const origin = () => process.env.APP_ORIGIN!;
 const rpID = () => new URL(origin()).hostname;
 
 export const publicUser = (u: User) => ({
-  id: u.id, username: u.username, email: u.email, fullName: u.fullName, role: u.role,
+  id: u.id, username: u.username, email: reveal(u.email), fullName: reveal(u.fullName), role: u.role,
   totpEnabled: u.totpEnabled, permissions: permissionsOf(u.role),
 });
 
@@ -103,7 +108,7 @@ export class AuthController {
       data: { userId: user.id, purpose, hash: sha256(token), expiresAt: new Date(Date.now() + 30 * 60_000) },
     });
     // The token travels in the URL fragment, which browsers never send to servers or logs.
-    await this.mail.send(user.email, subject, `${subject}\n\n${origin()}/${path}#${token}\n\nThe link works once and expires in 30 minutes.`);
+    await this.mail.send(reveal(user.email), subject, `${subject}\n\n${origin()}/${path}#${token}\n\nThe link works once and expires in 30 minutes.`);
   }
 
   private async useToken(token: string, purpose: string) {
@@ -142,26 +147,36 @@ export class AuthController {
       if (endSessions) await this.sessions.revokeAll(user.id);
       await this.audit.record({ ...event, action: 'account.locked', result: 'ok' });
       await this.audit.alert('failed-logins', 'high', `Account ${user.username} locked after ${LOCK_AFTER} failed attempts.`);
-      await this.mail.send(user.email, 'Your GuardedParts account is locked', 'Too many failed attempts. It unlocks in 15 minutes, or ask an administrator.');
+      await this.mail.send(reveal(user.email), 'Your GuardedParts account is locked', 'Too many failed attempts. It unlocks in 15 minutes, or ask an administrator.');
     }
     return false;
+  }
+
+  @Public() @Get('challenge')
+  challenge() {
+    const salt = randomToken(16);
+    const expires = Date.now() + CAPTCHA_MS;
+    return { salt, expires, bits: CAPTCHA_BITS, signature: hmac(`captcha:${salt}:${expires}`) };
   }
 
   @Public() @Post('register')
   async register(@Body() body: unknown, @Request() req: Req) {
     const d = parse(z.object({ username, email, fullName, password, captcha: z.string().max(4000).optional() }).strict(), body);
-    await this.limiter.hit(`register:${clientIp(req)}`, 5, 3_600_000);
-    await assertHuman(d.captcha, 'register', clientIp(req));
+    // Tries are limited generously; only requests that would create an account use the strict allowance,
+    // so someone still looking for an acceptable password is not locked out.
+    await this.limiter.hit(`register-try:${clientIp(req)}`, 30, 15 * 60_000);
+    await assertHuman(d.captcha, 'register', clientIp(req), this.limiter);
     await assertGoodPassword(d.password, [d.username, d.email.split('@')[0], ...d.fullName.split(' ')]);
+    await this.limiter.hit(`register:${clientIp(req)}`, 5, 3_600_000);
     const passwordHash = await hashPassword(d.password);
-    const taken = (await this.db.user.findFirst({ where: { OR: [{ username: d.username }, { email: d.email }] } }))
+    const taken = (await this.db.user.findFirst({ where: { OR: [{ username: d.username }, { email: sealEmail(d.email) }] } }))
       ?? (await this.db.retiredName.findUnique({ where: { hash: hmac(d.username) } }));
     if (taken) {
       // Same answer either way so accounts cannot be enumerated.
       await this.mail.send(d.email, 'GuardedParts registration', 'Someone tried to register with this email or username. If it was you, sign in or reset your password.');
     } else {
       const user = await this.db.user.create({
-        data: { username: d.username, email: d.email, fullName: d.fullName, passwordHash },
+        data: { username: d.username, email: sealEmail(d.email), fullName: sealName(d.fullName), passwordHash },
       });
       await this.sendToken(user, 'verify', 'verify', 'Confirm your GuardedParts email');
       await this.audit.record({ category: 'auth', action: 'register', username: user.username, ip: clientIp(req) });
@@ -321,7 +336,7 @@ export class AuthController {
   async forgot(@Body() body: unknown, @Request() req: Req) {
     const d = parse(z.object({ email }).strict(), body);
     await this.limiter.hit(`forgot:${clientIp(req)}`, 5, 3_600_000);
-    const user = await this.db.user.findUnique({ where: { email: d.email } });
+    const user = await this.db.user.findUnique({ where: { email: sealEmail(d.email) } });
     if (user?.emailVerified) await this.sendToken(user, 'reset', 'reset', 'Reset your GuardedParts password');
     return { message: 'If that email has an account, a reset link is on its way.' };
   }
@@ -345,7 +360,7 @@ export class AuthController {
         throw fail(400, 'Enter a current authenticator code or a backup code.');
       }
     }
-    await assertGoodPassword(d.password, [u.username, u.email.split('@')[0], ...u.fullName.split(' ')]);
+    await assertGoodPassword(d.password, [u.username, reveal(u.email).split('@')[0], ...reveal(u.fullName).split(' ')]);
     await this.db.$transaction([
       this.db.user.update({ where: { id: u.id }, data: { passwordHash: await hashPassword(d.password), failedLogins: 0, lockedUntil: null } }),
       this.db.emailToken.updateMany({ where: { userId: u.id, purpose: 'reset' }, data: { usedAt: new Date() } }),
@@ -463,7 +478,7 @@ export class AccountController {
   @Put('profile')
   async profile(@Body() body: unknown, @Request() req: Req) {
     const d = parse(z.object({ fullName }).strict(), body);
-    await this.db.user.update({ where: { id: req.user.id }, data: d });
+    await this.db.user.update({ where: { id: req.user.id }, data: { fullName: sealName(d.fullName) } });
     await this.audit.record({ category: 'data', action: 'profile.updated', username: req.user.username, ip: clientIp(req), detail: d });
     return {};
   }
@@ -474,11 +489,11 @@ export class AccountController {
     await this.limiter.hit(`password:${req.user.id}`, 5, 15 * 60_000);
     if (!(await verifyPassword(req.user.passwordHash, d.current))) throw fail(400, 'Current password is wrong.');
     const u = req.user;
-    await assertGoodPassword(d.next, [u.username, u.email.split('@')[0], ...u.fullName.split(' ')]);
+    await assertGoodPassword(d.next, [u.username, reveal(u.email).split('@')[0], ...reveal(u.fullName).split(' ')]);
     await this.db.user.update({ where: { id: u.id }, data: { passwordHash: await hashPassword(d.next) } });
     await this.sessions.revokeAll(u.id, req.session.id);
     await this.audit.record({ category: 'auth', action: 'password.changed', username: u.username, ip: clientIp(req) });
-    await this.mail.send(u.email, 'Your GuardedParts password changed', 'If this was not you, reset your password and tell an administrator.');
+    await this.mail.send(reveal(u.email), 'Your GuardedParts password changed', 'If this was not you, reset your password and tell an administrator.');
     return {};
   }
 

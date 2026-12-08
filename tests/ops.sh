@@ -42,16 +42,20 @@ disaster() {
   q "INSERT INTO \"BackupRun\"(type,\"requestedBy\") VALUES ('full','drill')" >/dev/null
   for _ in $(seq 60); do [ "$(q "SELECT status FROM \"BackupRun\" WHERE \"requestedBy\"='drill' ORDER BY id DESC LIMIT 1")" = ok ] && break; sleep 2; done
   local before start
+  files() { dc exec -T api sh -c 'ls /data | wc -l' | tr -d '\r '; }
+  local had; had=$(files)
   before=$(q 'SELECT (SELECT count(*) FROM "Part")||$$/$$||(SELECT count(*) FROM "StockEntry")||$$/$$||(SELECT count(*) FROM "User")')
   q 'DROP TABLE "Part" CASCADE' >/dev/null
+  dc exec -T api sh -c 'rm -f /data/*'
   start=$(date +%s)
   bash scripts/restore.sh $ENV_FILE $PROJECT && healthy || return 1
   local after
   after=$(q 'SELECT (SELECT count(*) FROM "Part")||$$/$$||(SELECT count(*) FROM "StockEntry")||$$/$$||(SELECT count(*) FROM "User")')
   echo "parts/entries/users before=$before after=$after recovery_seconds=$(( $(date +%s) - start ))"
-  [ "$before" = "$after" ]
+  echo "uploaded files before=$had after=$(files)"
+  [ "$before" = "$after" ] && [ "$had" -gt 0 ] && [ "$had" = "$(files)" ]
 }
-LOG=disaster step "6.2-2,3-5" "disaster drill: parts table destroyed, whole database recovered from the offsite copy" disaster
+LOG=disaster step "6.2-2,3-5" "disaster drill: parts table and uploaded files destroyed, all recovered from the offsite copy" disaster
 
 dast() {
   docker run --rm --network ${PROJECT}_front -v "$ROOT/$OUT:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \

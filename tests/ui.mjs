@@ -113,7 +113,25 @@ const signOut = async () => {
 await check(['1.3-1'], 'registration form shows live password guidance and the four fields only', async () => {
   await page.goto(`${BASE}/register`);
   await heading('Create an account');
+  const create = page.getByRole('button', { name: 'Create account' });
+  assert.equal(await create.isDisabled(), true, 'button must start disabled');
+  await page.getByLabel('Full name').fill('Meron Alemu');
+  await page.getByLabel('Username').fill('Bad Name');
+  await page.getByLabel('Email').fill('meron@example');
+  await page.getByText('Use 3 to 32 lower case letters').waitFor();
+  await page.getByLabel('Password').fill('Meron-Alemu-2026!');
+  await page.getByText('Needed: Not your name, username or email').waitFor();
+  await page.getByLabel('Username').fill('meron.alemu');
+  await page.getByLabel('Email').fill('meron@example.com');
+  await page.getByLabel('Password').fill('Tr7!vexed-Otter-lamp');
+  assert.equal(await create.isDisabled(), false, 'button must enable when every rule passes');
+  await create.click(); // the browser solves the built-in CAPTCHA before sending
+  await page.getByText('Check your email for a confirmation link.').waitFor();
+  await page.getByRole('link', { name: 'Back to sign in' }).click();
+  await page.getByRole('link', { name: 'Create an account' }).click();
+  await heading('Create an account');
   await page.getByLabel('Password').fill('Ab1!');
+  assert.equal(await create.isDisabled(), true);
   await page.getByText('Needed: At least 12 characters').waitFor();
   await page.getByText('Done: A symbol').waitFor();
   assert.equal(await page.locator('form input').count(), 4);

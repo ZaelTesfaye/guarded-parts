@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, lastRequestAt, setHooks } from './api';
 import { Mark } from './logo';
+import { rules } from './rules';
 import { Caught, Code, Enroll, Forgot, Lost, MfaReset, Register, Reset, SignIn, Verify } from './pages/auth';
 import { Account, Alerts, Backups, Guidance, Logs, Roles, Users } from './pages/security';
 import { BinCard, Parts, Reports, Requests, Today } from './pages/stock';
@@ -217,7 +218,7 @@ function App() {
       )}
       <Dialog title="Confirm it is you" open={!!stepUp} onClose={() => finishStepUp(false)}>
         <p className="mb-4 text-mute">This action needs a fresh code from your authenticator app. Wait for a new code if you just used one.</p>
-        <Form fields={[{ name: 'code', label: '6-digit code', autoComplete: 'one-time-code', code: true }]} submit="Confirm" wide
+        <Form fields={[{ name: 'code', label: '6-digit code', autoComplete: 'one-time-code', code: true, ...rules.otp }]} submit="Confirm" wide
           onSubmit={async (v) => { await api.post('auth/step-up', v); finishStepUp(true); }} />
       </Dialog>
     </>

@@ -6,6 +6,7 @@ import {
 import { ReactNode, useState } from 'react';
 import { api } from '../api';
 import { Avatar, Badge, Card, Dialog, Empty, Form, Page, PasswordField, SearchBox, Stat, Stats, Status, Table, Tabs, Tone, roleName, useAction, useData, when } from '../ui';
+import { personalWords, rules } from '../rules';
 import { Columns, lastDays } from '../viz';
 import type { User } from '../main';
 
@@ -62,7 +63,7 @@ export function Roles({ user }: { user: User }) {
           ))} />
       </Card>
       <Dialog title="Request a role" open={asking} onClose={() => { setAsking(false); void reload(); }}>
-        <Form fields={[{ name: 'toRole', label: 'Role', options: roleOptions }, { name: 'reason', label: 'Why do you need it?', hint: 'At least 10 characters.' }]}
+        <Form fields={[{ name: 'toRole', label: 'Role', options: roleOptions }, { name: 'reason', label: 'Why do you need it?', hint: 'At least 10 characters.', ...rules.reason }]}
           submit="Send request" success="Sent for approval." onSubmit={(v) => api.post('role-requests', v)} />
       </Dialog>
     </Page>
@@ -148,7 +149,7 @@ export function Users({ user }: { user: User }) {
                 </div>
                 <div className="border-t border-line pt-4">
                   <h3 className="mb-3">Request a role change</h3>
-                  <Form fields={[{ name: 'toRole', label: 'New role', options: roleOptions, value: target.role }, { name: 'reason', label: 'Reason' }]}
+                  <Form fields={[{ name: 'toRole', label: 'New role', options: roleOptions, value: target.role }, { name: 'reason', label: 'Reason', hint: 'At least 10 characters.', ...rules.reason }]}
                     submit="Send for approval" success="Another person must approve it."
                     onSubmit={(v) => api.post('role-requests', { ...v, userId: target.id })} />
                 </div>
@@ -360,7 +361,8 @@ export function Account({ reloadUser }: { reloadUser: () => Promise<void> }) {
           </div>
         </Card>
         <Card title="Change password">
-          <Form fields={[]} submit="Change password" success="Password changed. Other devices were signed out." onSubmit={(v) => api.put('account/password', v)}>
+          <Form fields={[]} words={personalWords(data.user.fullName, data.user.username, data.user.email)} submit="Change password"
+            success="Password changed. Other devices were signed out." onSubmit={(v) => api.put('account/password', v)}>
             <PasswordField label="Current password" name="current" autoComplete="current-password" />
             <PasswordField label="New password" name="next" meter autoComplete="new-password" />
           </Form>

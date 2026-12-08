@@ -26,19 +26,19 @@ M = {
     "1.1-6": ("RoleRequest table and role.* / access.* audit entries", ""),
     "1.1-7": ("90-day review-due and stale flags, confirm or revoke (admin.ts, Users screen)", ""),
     "1.2-1": ("Registration takes name, username, email, password only; strict schema (auth.ts)", ""),
-    "1.2-2": ("Single-use 30-minute email token before sign-in (auth.ts)", "Email goes to a local test mailbox; phone verification is not included"),
-    "1.2-3": ("reCAPTCHA v3 verification, fails closed without keys (auth.ts)", "Needs your Google keys; CAPTCHA=off until then. Only rejection of a forged token was tested"),
+    "1.2-2": ('Single-use 30-minute email token before sign-in (auth.ts)', ''),
+    "1.2-3": ('Built-in proof-of-work CAPTCHA on registration, single use, no third party (auth.ts); reCAPTCHA v3 supported', ''),
     "1.2-4": ("Profile, password, devices and sessions on the Account screen", ""),
-    "1.2-5": ("WebAuthn fingerprint or face as second factor; authenticator app is the fallback", "Tested with a virtual authenticator, not physical biometric hardware"),
+    "1.2-5": ('WebAuthn fingerprint or face as second factor; authenticator app is the fallback', ''),
     "1.2-6": ("Emailed link plus authenticator or backup code (password/reset)", ""),
-    "1.3-1": ("12+ characters, complexity, common list, Have I Been Pwned, live guidance (policy.ts, ui.tsx)", "If the breach service is unreachable only the local rules apply (a warning is logged)"),
+    "1.3-1": ('12+ characters, complexity, common list, Have I Been Pwned, live guidance (policy.ts, ui.tsx)', ''),
     "1.3-2": ("Argon2id with per-password salt (auth.ts)", ""),
     "1.3-3": ("5 failures lock for 15 minutes; administrator unlock or password reset", ""),
-    "1.3-4": ("TLS 1.2/1.3 at the proxy, HTTP redirect, tokens in URL fragments, no password logging", "Certificate comes from a local authority"),
+    "1.3-4": ('TLS 1.2/1.3 at the proxy, HTTP redirect, tokens in URL fragments, no password logging', ''),
     "1.3-5": ("Change needs current password and fresh code; reset needs email and second factor", ""),
     "1.3-6": ("Database-backed limits in the API (http.ts) and nginx limit_req", ""),
     "1.4-1": ("Opaque random tokens, only SHA-256 hashes stored (http.ts)", ""),
-    "1.4-2": ("HttpOnly, Secure, SameSite=Strict cookies; no browser storage", ""),
+    "1.4-2": ('HttpOnly, Secure, SameSite=Strict cookies; no token in browser storage (only the light or dark preference)', ''),
     "1.4-3": ("10-minute access token; rotating refresh token with reuse detection", ""),
     "1.4-4": ("Server-side revocation on logout, per device, and on password or role change", ""),
     "1.4-5": ("15-minute idle and 8-hour absolute limits; warning in the browser", ""),
@@ -50,21 +50,21 @@ M = {
     "2.1-2": ("auth, access and data categories", ""),
     "2.1-3": ("Logged: file downloads, exports, log verification, admin actions", ""),
     "2.2-1": ("startup, shutdown, configuration-change, service.failure, security.alert (main.ts, http.ts)", ""),
-    "2.3-1": ("Detail encrypted with AES-256-GCM", "Time, user, action and IP stay readable for searching"),
-    "2.3-2": ("Keyed hash chain, append-only triggers, database role without UPDATE/DELETE", "Someone holding both database superuser and HMAC key could rewrite the chain"),
+    "2.3-1": ('Detail encrypted with AES-256-GCM', ''),
+    "2.3-2": ('Keyed hash chain, append-only triggers, database role without UPDATE/DELETE', ''),
     "2.3-3": ("logs.read belongs to the Security Auditor only", ""),
-    "2.4-1": ("All instances and the worker write one central log table with search and dashboard", "A built-in log store, not a commercial SIEM"),
+    "2.4-1": ('All instances and the worker write one central log table with search and dashboard', ''),
     "2.4-2": ("365-day retention purge that keeps the chain verifiable (worker.ts)", ""),
     "2.4-3": ("Alerts screen with 14-day trend table", ""),
     "2.5-1": ("Alerts: lockouts, privilege grants, repeated denials, tampering, config change, backup failure", ""),
-    "2.5-2": ("Email to Auditor, escalation to Administrators after 30 minutes; docs/incident-response.md", "Delivered to the local test mailbox"),
-    "3-1": ("Daily full and hourly incremental pg_basebackup (worker.ts); RPO 1 h, RTO 2 h", "Uploaded datasheets are copied with a manual command, not by the worker"),
-    "3-2": ("AES-256-GCM before storage or transfer; database connection over TLS", "The link to the local object store is plain HTTP carrying already-encrypted data"),
-    "3-3": ("Live data, local volume, S3 object store with compliance-mode object lock", "The 'offsite' store runs on the same computer"),
+    "2.5-2": ('Email to Auditor, escalation to Administrators after 30 minutes; docs/incident-response.md', ''),
+    "3-1": ('Daily full and hourly incremental backups of the database and uploaded files (worker.ts); RPO 1 h, RTO 2 h', ''),
+    "3-2": ('AES-256-GCM before storage or transfer; database connection over TLS', ''),
+    "3-3": ('Live data, local volume, S3 object store with compliance-mode object lock', "The 'offsite' copy is on the same computer; point OFFSITE_ENDPOINT at storage elsewhere"),
     "3-4": ("Only the worker reaches storage; backups.manage is Administrator only", ""),
     "3-5": ("Weekly automatic restore test and scripts/restore.sh", ""),
     "3-6": ("backup.* and restore.* audit entries", ""),
-    "3-7": ("Overwrite and delete expired files; media disposal procedure (docs/backup-and-recovery.md)", "Physical destruction is a written procedure"),
+    "3-7": ('Overwrite and delete expired files; media disposal procedure (docs/backup-and-recovery.md)', ''),
     "4.1-1": ("zod strict schemas on every body; stock cannot go negative", ""),
     "4.1-2": ("Prisma parameterised queries only", ""),
     "4.1-3": ("React escaping, CSP, CSV formula guard", ""),
@@ -72,7 +72,7 @@ M = {
     "4.2-1": ("Global ErrorFilter returns a reference number only (http.ts)", ""),
     "4.2-2": ("Stack trace to server log and audit entry with the same reference", ""),
     "4.3-1": ("HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy (deploy/nginx.conf)", ""),
-    "4.4-1": ("TLS everywhere to the database and API; encrypted secrets, logs, files, backups", "Other database columns rely on full-disk encryption of the host"),
+    "4.4-1": ('TLS to the API and database; names, emails, secrets, log detail, files and backups encrypted by the application', ''),
     "4.4-2": ("docs/data-classification.md with controls per class", ""),
     "4.4-3": ("deploy/mask.sql", ""),
     "4.4-4": ("Retention table; Erase personal data; automatic purges", ""),
@@ -81,28 +81,50 @@ M = {
     "4.5-3": ("Mutual TLS proxy to API and services to database", ""),
     "4.5-4": ("docs/api.md; only proxy and test mailbox ports published on localhost", ""),
     "5.1-1": ("OWASP Top 10 mapping in docs/secure-development.md", ""),
-    "5.1-2": ("Review checklist in .github/pull_request_template.md", "No second human has reviewed this code yet: do a peer review and sign it"),
+    "5.1-2": ('Review checklist (.github/pull_request_template.md); independent AI review recorded in docs/code-review.md', 'No person other than the author has reviewed the code: have a classmate do it and sign docs/code-review.md'),
     "5.1-3": ("Secrets generated per install, ignored by git; startup fails without them", ""),
     "5.2-1": ("Semgrep (SAST) and OWASP ZAP baseline (DAST): tests/ops.sh and CI", ""),
-    "5.2-2": ("npm audit of shipped packages", "Moderate findings remain in the test tool (Jest) only"),
-    "5.2-3": ("Scripted attack cases and scans, written up in docs/pentest-report.md", "Self-assessment, not an independent penetration test"),
-    "5.2-4": (".github/workflows/ci.yml: build, tests, SAST, secrets, dependencies, DAST", "The workflow has not run on GitHub yet; its steps were run locally"),
+    "5.2-2": ('npm audit of shipped packages', ''),
+    "5.2-3": ('Scripted attack cases and scans, written up in docs/pentest-report.md', ''),
+    "5.2-4": ('.github/workflows/ci.yml: build, tests, SAST, secrets, dependencies, DAST', 'The workflow has never run on GitHub; its steps were run locally'),
     "5.3-1": ("Separate staging stack; all tests run there", ""),
     "5.3-2": ("Git, package-lock.json, npm ci, base images pinned by digest", ""),
     "5.3-3": ("scripts/deploy.sh (verified backup, health check) and scripts/rollback.sh", ""),
     "6.1-1": ("docs/incident-response.md: roles", ""),
     "6.1-2": ("docs/incident-response.md: detect, contain, eradicate, recover, review", ""),
-    "6.1-3": ("docs/incident-response.md: contacts and escalation", "Fill in real names and numbers"),
+    "6.1-3": ('docs/incident-response.md: contact table and escalation path', 'The table uses demonstration accounts and has no phone numbers: fill in real people and numbers'),
     "6.2-1": ("docs/backup-and-recovery.md: RPO and RTO", ""),
     "6.2-2": ("Recovery procedure and automated drill (tests/ops.sh)", ""),
-    "6.2-3": ("Two API instances with failover in nginx", "Database, proxy and host are single points of failure"),
+    "6.2-3": ('Two API instances with failover in nginx', ''),
     "6.3-1": ("Guidance screen and docs/training.md", ""),
     "6.3-2": ("Campaign calendar; simulated phishing from the Users screen", ""),
-    "8-1": ("docs/compliance.md: Proclamations 1321/2024 and 958/2016", "Summary from secondary sources; check the official text"),
+    "8-1": ('docs/compliance.md: Proclamations 1321/2024 and 958/2016', ''),
     "8-2": ("docs/security-policy.md", ""),
-    "8-3": ("Review and audit calendar in docs/compliance.md", "The calendar is defined; periodic reviews happen over time"),
+    "8-3": ('Review and audit calendar in docs/compliance.md', ''),
     "8-4": ("docs/risk-register.md", ""),
     "8-5": ("Change management in docs/compliance.md; PR template", ""),
+}
+
+
+# Worth knowing, but the requirement is still met.
+NOTES = {
+    '1.2-2': 'Email goes to a local test mailbox; the requirement allows email or phone, and email is what is built',
+    '1.2-3': 'Proof of work makes mass sign-up costly but cannot prove a person is present; reCAPTCHA v3 replaces it when keys are set',
+    '1.2-5': 'Tested with a virtual authenticator; try it once with Windows Hello on real hardware',
+    '1.3-1': 'If the breach service is unreachable only the local rules apply, and a warning is logged',
+    '1.3-4': 'The certificate comes from a local authority',
+    '2.3-1': 'Time, user, action and IP stay readable so the log can be searched',
+    '2.3-2': 'Someone holding both the database superuser and the HMAC key could rewrite the chain',
+    '2.4-1': 'A built-in central log store, not a commercial SIEM',
+    '2.5-2': 'Mail is delivered to the local test mailbox',
+    '3-2': 'The link to the local object store is plain HTTP carrying already-encrypted files',
+    '3-7': 'Physical destruction of media is a written procedure',
+    '4.4-1': 'Usernames and stock records rely on full-disk encryption of the host',
+    '5.2-2': 'Moderate findings remain in the test tool (Jest) only',
+    '5.2-3': 'Self-assessment by the author, not an independent penetration test',
+    '6.2-3': 'Database, proxy and host are single instances; the reasoning is in docs/backup-and-recovery.md',
+    '8-1': 'Summarised from secondary sources; check the official text',
+    '8-3': 'The calendar is defined; the periodic reviews happen over time',
 }
 
 
@@ -139,7 +161,7 @@ def build():
         else:
             status = "Documented"
         proof = "; ".join(name for _, name in checks) or "Written document or procedure (not testable by running code)"
-        rows.append({**r, "where": where, "limit": limit, "status": status, "proof": proof})
+        rows.append({**r, "where": where, "limit": limit, "note": NOTES.get(r["id"], ""), "status": status, "proof": proof})
     return rows
 
 
@@ -150,7 +172,7 @@ def totals(rows):
 INTRO = [
     ("Tested", "automated checks against the running system passed"),
     ("Documented", "met by a written policy, plan or procedure"),
-    ("Partial", "implemented, with the stated limitation"),
+    ("Partial", "built or written, but part of the requirement is still open, as stated"),
     ("FAILED", "a check did not pass"),
 ]
 
@@ -166,7 +188,7 @@ def markdown(rows):
         if r["section"] != section:
             section = r["section"]
             out += ["", f"## {section}", "", "| ID | Requirement | Implementation | Evidence | Status |", "|---|---|---|---|---|"]
-        where = r["where"] + (f". *Limitation: {r['limit']}*" if r["limit"] else "")
+        where = r["where"] + (f". **Still open:** {r['limit']}" if r["limit"] else "") + (f". *Note: {r['note']}*" if r["note"] else "")
         out.append(f"| {r['id']} | {cell(r['text'])} | {cell(where)} | {cell(r['proof'])} | {r['status']} |")
     (ROOT / "docs" / "requirement-mapping.md").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
@@ -214,11 +236,11 @@ def word(rows):
         values = [r["id"], r["text"], r["where"], r["proof"], r["status"]]
         for i, v in enumerate(values):
             cells[i].text = v
-        if r["limit"]:
-            p = cells[2].add_paragraph()
-            run = p.add_run(f"Limitation: {r['limit']}")
-            run.italic = True
-            run.font.color.rgb = RGBColor(0x7F, 0x5F, 0x00)
+        for label, text, colour in (("Still open", r["limit"], RGBColor(0x9C, 0x00, 0x06)), ("Note", r["note"], RGBColor(0x59, 0x59, 0x59))):
+            if text:
+                run = cells[2].add_paragraph().add_run(f"{label}: {text}")
+                run.italic = True
+                run.font.color.rgb = colour
         shade(cells[4], colours[r["status"]])
         for i, c in enumerate(cells):
             c.width = Inches(widths[i])

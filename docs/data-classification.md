@@ -17,7 +17,8 @@
 | Part catalogue, shelf locations | Internal | RBAC | while the part exists |
 | Stock ledger, requests, adjustments | Confidential | RBAC, append-only, hash chain | 7 years, then archive and delete |
 | Prices, supplier details | Confidential | RBAC, export logged | with the part |
-| Name, username, email | Confidential | RBAC, TLS | until the person leaves; erased with *Erase personal data* within 30 days |
+| Name, email | Confidential | AES-256-GCM columns, RBAC, TLS | until the person leaves; erased with *Erase personal data* within 30 days |
+| Username | Internal | RBAC, TLS; replaced on erasure and masking | until the person leaves |
 | Datasheets | Confidential | AES-256-GCM files | with the part |
 | Passwords | Restricted | Argon2id hash only | until changed or erased |
 | Authenticator secrets, backup codes | Restricted | AES-256-GCM; keyed hash | until reset or erased |
@@ -32,4 +33,4 @@ Staging uses generated demo data. If production data ever has to be copied there
 
 ## Encryption at rest, honestly stated
 
-Passwords, authenticator secrets, log details, datasheets and backups are encrypted or hashed by the application. Other database columns (names, emails, stock) are not encrypted one by one; the host disk must use full-disk encryption (BitLocker or LUKS).
+Passwords, authenticator secrets, names, email addresses, log details, datasheets and backups are encrypted or hashed by the application. Usernames and stock records are not encrypted column by column; turn on full-disk encryption (BitLocker or LUKS) on the host to cover the database files.

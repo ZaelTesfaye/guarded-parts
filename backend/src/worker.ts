@@ -54,7 +54,11 @@ async function backup(job: BackupRun) {
     const sealed = encrypt(await readFile(tar), backupKey()); // encrypted before it leaves this container
     const file = `${new Date().toISOString().replace(/[:.]/g, '-')}-${type}.enc`;
     const logHead = head ? { id: head.id, hash: head.hash, at: head.at.toISOString() } : undefined;
-    const offsite = await store({ file, type, parent: parent?.file ?? null, sha256: sha256(sealed), logHead }, sealed);
+    const filesTar = join(work, 'uploads.tar.gz');
+    await run('tar', ['-czf', filesTar, '-C', process.env.UPLOAD_DIR!, '.']);
+    const sealedFiles = encrypt(await readFile(filesTar), backupKey());
+    const uploads = { file: `${file}.files`, sha256: sha256(sealedFiles) };
+    const offsite = await store({ file, type, parent: parent?.file ?? null, sha256: sha256(sealed), logHead, uploads }, sealed, sealedFiles);
     await copyFile(join(data, 'backup_manifest'), join(DIR, `${file}.manifest`));
     return { type, parentId: parent?.id ?? null, file, sha256: sha256(sealed), size: sealed.length, offsite, message: offsite ? 'Stored locally and offsite' : 'Stored locally only' };
   } finally {
@@ -68,7 +72,7 @@ async function restoreTest() {
   const out = join(work, 'combined');
   let started = false;
   try {
-    const { count, newest } = await rebuild(work, out);
+    const { count, newest, files } = await rebuild(work, out);
     const latest = (await lastBackup())?.file;
     if (latest && newest < latest) throw new Error(`The offsite copy is behind: newest is ${newest}, expected ${latest}`);
     await run('chmod', ['700', out]);
@@ -78,7 +82,7 @@ async function restoreTest() {
     const { stdout } = await run('psql', ['-h', work, '-p', '5499', '-U', process.env.PG_SUPERUSER ?? 'postgres', '-d', process.env.PGDATABASE!, '-tAc',
       'SELECT (SELECT count(*) FROM "Part"), (SELECT count(*) FROM "StockEntry"), (SELECT count(*) FROM "AuditLog")']);
     const [parts, entries, logs] = stdout.trim().split('|');
-    return { message: `Restored ${count} backup(s): ${parts} parts, ${entries} stock entries, ${logs} log entries` };
+    return { message: `Restored ${count} backup(s): ${parts} parts, ${entries} stock entries, ${logs} log entries, ${files} uploaded file(s)` };
   } finally {
     if (started) await run('pg_ctl', ['-D', out, '-m', 'immediate', 'stop']).catch(() => undefined);
     await rm(work, { recursive: true, force: true });
@@ -125,7 +129,7 @@ async function housekeeping() {
     where: { status: 'ok', file: { not: null }, id: { lt: newestFull?.id ?? 0 }, createdAt: { lt: new Date(Date.now() - KEEP_BACKUPS) } },
   });
   for (const b of old) {
-    for (const suffix of ['', '.manifest', '.json']) await shred(join(DIR, `${b.file}${suffix}`));
+    for (const suffix of ['', '.manifest', '.json', '.files']) await shred(join(DIR, `${b.file}${suffix}`));
     await db.backupRun.update({ where: { id: b.id }, data: { status: 'disposed' } });
     await audit.record({ category: 'backup', action: 'backup.disposed', detail: { file: b.file } });
   }

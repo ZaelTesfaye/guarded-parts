@@ -50,8 +50,12 @@ export class RateLimiter {
   async hit(bucket: string, max: number, windowMs: number) {
     const count = async (db: Pick<Db, 'rateHit'>) => {
       const since = new Date(Date.now() - windowMs);
-      if ((await db.rateHit.count({ where: { key: bucket, at: { gt: since } } })) >= max)
-        throw fail(429, 'Too many attempts. Wait a few minutes and try again.');
+      const where = { key: bucket, at: { gt: since } };
+      if ((await db.rateHit.count({ where })) >= max) {
+        const oldest = await db.rateHit.findFirst({ where, orderBy: { at: 'asc' } });
+        const minutes = Math.max(1, Math.ceil(((oldest?.at.getTime() ?? Date.now()) + windowMs - Date.now()) / 60_000));
+        throw fail(429, `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
+      }
       await db.rateHit.create({ data: { key: bucket } });
     };
     if (bucket.startsWith('api:')) return count(this.db);

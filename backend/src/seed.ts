@@ -1,6 +1,7 @@
 /** Creates demo accounts and parts. Demo password comes from the environment; nothing is hard coded. */
 import { Audit, Db, Mailer } from './core';
 import { hashPassword } from './auth';
+import { SEALED, sealEmail, sealName } from './crypto';
 import { passwordProblems } from './policy';
 import { move } from './stock';
 
@@ -8,6 +9,9 @@ async function main() {
   const password = process.env.SEED_PASSWORD ?? '';
   if (passwordProblems(password).length) throw new Error('Set SEED_PASSWORD to a strong password');
   const db = new Db();
+  // Accounts stored before names and addresses were encrypted. Safe to run on every start.
+  for (const u of await db.user.findMany({ where: { NOT: [{ email: { startsWith: SEALED } }, { email: { endsWith: '@invalid' } }] } }))
+    await db.user.update({ where: { id: u.id }, data: { email: sealEmail(u.email), fullName: sealName(u.fullName) } });
   if (await db.user.count()) {
     console.log('Database already has users; nothing to seed.');
     return db.$disconnect();
@@ -18,7 +22,7 @@ async function main() {
   ] as const;
   for (const [username, fullName, role] of people)
     // hashed per account so each one gets its own salt
-    await db.user.create({ data: { username, fullName, role, email: `${username}@guardedparts.local`, passwordHash: await hashPassword(password), emailVerified: true } });
+    await db.user.create({ data: { username, fullName: sealName(fullName), role, email: sealEmail(`${username}@guardedparts.local`), passwordHash: await hashPassword(password), emailVerified: true } });
 
   const keeper = await db.user.findUniqueOrThrow({ where: { username: 'dawit.store' } });
   const parts = [

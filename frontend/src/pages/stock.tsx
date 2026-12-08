@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api';
 import { Avatar, Badge, Card, Dialog, Empty, Form, Input, Page, SearchBox, Stat, Stats, Status, Table, Tabs, Tone, money, useAction, useData, when } from '../ui';
 import { Columns, Meter, Ranked, RackMap, health, lastDays } from '../viz';
+import { rules } from '../rules';
 import type { User } from '../main';
 
 const can = (u: User, p: string) => u.permissions.includes(p);
@@ -265,12 +266,12 @@ export function Requests({ user }: { user: User }) {
 }
 
 const partFields = (p?: any): Input[] => [
-  { name: 'partNumber', label: 'Part number', value: p?.partNumber, placeholder: 'BRG-6204' },
+  { name: 'partNumber', label: 'Part number', value: p?.partNumber, placeholder: 'BRG-6204', ...rules.partNumber },
   { name: 'name', label: 'Name', value: p?.name },
   { name: 'category', label: 'Category', value: p?.category },
   { name: 'unit', label: 'Unit', value: p?.unit ?? 'piece' },
   { name: 'price', label: 'Unit price (ETB)', type: 'number', min: 0, value: p ? Number(p.price) : undefined },
-  { name: 'location', label: 'Shelf', value: p?.location, hint: 'Aisle, bay and level, like A-03-2' },
+  { name: 'location', label: 'Shelf', value: p?.location, hint: 'Aisle, bay and level, like A-03-2', ...rules.shelf },
   { name: 'reorderLevel', label: 'Reorder at', type: 'number', min: 0, value: p?.reorderLevel },
   { name: 'supplier', label: 'Supplier', value: p?.supplier?.name, optional: true },
 ];

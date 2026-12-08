@@ -48,7 +48,8 @@ design/     early clickable mockup
 
 | Variable in `.env` | Purpose |
 |---|---|
-| `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET` | reCAPTCHA v3 keys. Add them, set `CAPTCHA=on`, rebuild |
+| `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET` | Optional reCAPTCHA v3 keys. Without them registration uses the built-in check. Add them and rebuild |
+| `PII_KEY` | Encrypts names and email addresses. `scripts/setup.sh` adds it to an older `.env` |
 | `HIBP` | `off` disables the online breached-password check |
 | `BACKUP_KEEP_DAYS`, `LOG_RETENTION_DAYS` | retention (defaults 14 and 365) |
 
@@ -74,6 +75,7 @@ NODE_EXTRA_CA_CERTS=certs/ca.crt node tests/e2e.mjs   # staging only, takes seve
 [Incident response](docs/incident-response.md) ·
 [Training](docs/training.md) ·
 [Secure development](docs/secure-development.md) ·
+[Code review record](docs/code-review.md) ·
 [Compliance](docs/compliance.md) ·
 [Risk register](docs/risk-register.md) ·
 [Penetration test report](docs/pentest-report.md)

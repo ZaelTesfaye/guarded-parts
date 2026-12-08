@@ -39,6 +39,7 @@ services:
       DATA_KEY: ${DATA_KEY}
       LOG_KEY: ${LOG_KEY}
       HMAC_KEY: ${HMAC_KEY}
+      PII_KEY: ${PII_KEY:?run scripts/setup.sh}
       SEED_PASSWORD: ${SEED_PASSWORD}
       SMTP_HOST: mail
     command: ["sh", "-c", "npx prisma migrate deploy && npx prisma db execute --file /deploy/grants.sql --schema prisma/schema.prisma && node dist/seed.js"]
@@ -63,8 +64,8 @@ services:
       DATA_KEY: ${DATA_KEY}
       LOG_KEY: ${LOG_KEY}
       HMAC_KEY: ${HMAC_KEY}
+      PII_KEY: ${PII_KEY}
       RECAPTCHA_SECRET: ${RECAPTCHA_SECRET}
-      CAPTCHA: ${CAPTCHA}
       HIBP: ${HIBP}
       SMTP_HOST: mail
       UPLOAD_DIR: /data
@@ -97,6 +98,8 @@ services:
       HMAC_KEY: ${HMAC_KEY}
       LOG_KEY: ${LOG_KEY}
       BACKUP_KEY: ${BACKUP_KEY}
+      PII_KEY: ${PII_KEY}
+      UPLOAD_DIR: /uploads
       OFFSITE_ENDPOINT: http://offsite:9000
       OFFSITE_KEY: ${OFFSITE_KEY}
       OFFSITE_SECRET: ${OFFSITE_SECRET}
@@ -106,6 +109,8 @@ services:
     command: ["sh", "-c", "install -m 600 /app/certs/client.key /tmp/client.key && exec node dist/worker.js"]
     volumes:
       - backups:/backups
+      # read only; nocopy leaves the ownership of the volume to the api image
+      - { type: volume, source: uploads, target: /uploads, read_only: true, volume: { nocopy: true } }
       - ./certs/ca.crt:/app/certs/ca.crt:ro
       - ./certs/client.crt:/app/certs/client.crt:ro
       - ./certs/client.key:/app/certs/client.key:ro

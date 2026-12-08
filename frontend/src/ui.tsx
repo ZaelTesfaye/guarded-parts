@@ -1,7 +1,8 @@
 import { Check, CircleAlert, CircleCheck, Search, X } from 'lucide-react';
-import { FormEvent, ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { FocusEvent, FormEvent, ReactNode, createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from './api';
+import { passwordChecks, personalWords } from './rules';
 
 export const when = (v: string | null | undefined) =>
   v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
@@ -202,11 +203,11 @@ export function SearchBox({ value, onChange, label, placeholder }: { value: stri
   );
 }
 
-export function Field({ label, hint, aside, children }: {
-  label: string; hint?: ReactNode; aside?: ReactNode; children: (id: string, hintId?: string) => ReactNode;
+export function Field({ label, hint, error, aside, children }: {
+  label: string; hint?: ReactNode; error?: string; aside?: ReactNode; children: (id: string, hintId?: string) => ReactNode;
 }) {
   const id = useId();
-  const hintId = hint ? `${id}-hint` : undefined;
+  const hintId = hint || error ? `${id}-hint` : undefined;
   return (
     <div className="mb-4">
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
@@ -214,7 +215,11 @@ export function Field({ label, hint, aside, children }: {
         {aside}
       </div>
       {children(id, hintId)}
-      {hint && <div id={hintId} className="mt-1.5 text-xs text-mute">{hint}</div>}
+      {(hint || error) && (
+        <div id={hintId} className="mt-1.5 text-xs text-mute">
+          {error ? <p className="font-medium text-bad">{error}</p> : hint}
+        </div>
+      )}
     </div>
   );
 }
@@ -222,42 +227,96 @@ export function Field({ label, hint, aside, children }: {
 export type Input = {
   name: string; label: string; type?: string; hint?: ReactNode; options?: [string, string][]; value?: string | number;
   optional?: boolean; autoComplete?: string; min?: number; code?: boolean; placeholder?: string;
+  pattern?: string; title?: string; minLength?: number; maxLength?: number;
 };
 
-/** A labelled form built from a field list; values are validated again on the server. */
-export function Form({ fields, submit, onSubmit, success, children, reset = true, wide }: {
-  fields: Input[]; submit: string; success?: string; children?: ReactNode; reset?: boolean; wide?: boolean;
+/** The person's own details, which the password checklist must reject. */
+const Words = createContext<string[]>([]);
+
+function problem(el: HTMLInputElement, title?: string) {
+  if (el.validity.valid) return '';
+  if (el.validity.valueMissing) return 'This is required.';
+  return title || el.validationMessage;
+}
+
+/**
+ * A labelled form built from a field list. The button stays off until the browser-side rules pass,
+ * so a mistake is shown before anything is sent. The server checks everything again.
+ */
+export function Form({ fields, submit, onSubmit, success, children, reset = true, wide, words = [] }: {
+  fields: Input[]; submit: string; success?: string; children?: ReactNode; reset?: boolean; wide?: boolean; words?: string[];
   onSubmit: (values: Record<string, string>, form: HTMLFormElement) => Promise<unknown>;
 }) {
   const action = useAction();
+  const form = useRef<HTMLFormElement>(null);
+  const why = useId();
+  const [ready, setReady] = useState(false);
+  const [typed, setTyped] = useState<string[]>([]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const own = [...words, ...typed];
+
+  const check = () => {
+    const f = form.current;
+    if (!f) return;
+    const value = (name: string) => (f.elements.namedItem(name) as HTMLInputElement | null)?.value ?? '';
+    const now = personalWords(value('fullName'), value('username'), value('email'));
+    // A new password has rules of its own; the others are covered by the input attributes.
+    for (const el of f.querySelectorAll<HTMLInputElement>('input[data-new-password]')) {
+      const ok = passwordChecks(el.value, [...words, ...now]).every(([, passed]) => passed);
+      el.setCustomValidity(ok ? '' : 'The password does not meet every rule yet.');
+    }
+    setTyped((previous) => (previous.join() === now.join() ? previous : now));
+    setReady(f.checkValidity());
+  };
+  useEffect(check);
+
+  const leave = (e: FocusEvent<HTMLFormElement>) => {
+    const el = e.target as unknown as HTMLInputElement;
+    const field = fields.find((f) => f.name === el.name);
+    if (field && el.value) setErrors((all) => ({ ...all, [field.name]: problem(el, field.title) }));
+    check();
+  };
+
   async function handle(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = e.currentTarget;
-    const values = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)]));
-    if ((await action.run(() => onSubmit(values, form), success)) && reset) form.reset();
+    const target = e.currentTarget;
+    const values = Object.fromEntries([...new FormData(target)].map(([k, v]) => [k, String(v)]));
+    if ((await action.run(() => onSubmit(values, target), success)) && reset) target.reset();
   }
+
   return (
-    <form onSubmit={handle} aria-busy={action.busy}>
-      <div className={fields.length > 5 ? 'grid gap-x-4 sm:grid-cols-2' : undefined}>
-      {fields.map((f) => (
-        <Field key={f.name} label={f.label} hint={f.hint}>
-          {(id, hintId) =>
-            f.options ? (
-              <select id={id} name={f.name} defaultValue={f.value} aria-describedby={hintId}>
-                {f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            ) : (
-              <input id={id} name={f.name} type={f.type ?? 'text'} defaultValue={f.value} required={!f.optional} min={f.min}
-                placeholder={f.placeholder} step={f.type === 'number' ? 'any' : undefined} autoComplete={f.autoComplete ?? 'off'}
-                aria-describedby={hintId} className={f.code ? 'nums !py-3 text-center !text-2xl font-semibold tracking-[0.35em]' : undefined} />
-            )
-          }
-        </Field>
-      ))}
-      </div>
-      {children}
+    <form ref={form} onSubmit={handle} noValidate aria-busy={action.busy} onInput={(e) => {
+      const el = e.target as HTMLInputElement;
+      if (errors[el.name] && el.validity.valid) setErrors((all) => ({ ...all, [el.name]: '' }));
+      check();
+    }} onChange={check} onBlur={leave} onFocus={check} onPointerEnter={check} onReset={() => { setErrors({}); setTimeout(check); }}>
+      <Words.Provider value={own}>
+        <div className={fields.length > 5 ? 'grid gap-x-4 sm:grid-cols-2' : undefined}>
+          {fields.map((f) => (
+            <Field key={f.name} label={f.label} hint={f.hint} error={errors[f.name]}>
+              {(id, hintId) =>
+                f.options ? (
+                  <select id={id} name={f.name} defaultValue={f.value} aria-describedby={hintId}>
+                    {f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                ) : (
+                  <input id={id} name={f.name} type={f.type ?? 'text'} defaultValue={f.value} required={!f.optional} min={f.min}
+                    pattern={f.pattern} minLength={f.minLength} maxLength={f.maxLength} inputMode={f.code && f.pattern ? 'numeric' : undefined}
+                    placeholder={f.placeholder} step={f.type === 'number' ? 'any' : undefined} autoComplete={f.autoComplete ?? 'off'}
+                    aria-describedby={hintId} aria-invalid={errors[f.name] ? true : undefined}
+                    className={f.code ? 'nums !py-3 text-center !text-2xl font-semibold tracking-[0.35em]' : undefined} />
+                )
+              }
+            </Field>
+          ))}
+        </div>
+        {children}
+      </Words.Provider>
       <Status error={action.error} done={action.done} />
-      <button className={`btn mt-1 ${wide ? 'w-full !py-3' : ''}`} disabled={action.busy}>{action.busy ? 'Working…' : submit}</button>
+      <button className={`btn mt-1 ${wide ? 'w-full !py-3' : ''}`} disabled={action.busy || !ready} aria-describedby={ready ? undefined : why}>
+        {action.busy ? 'Working…' : submit}
+      </button>
+      {!ready && <p id={why} className={`mt-2 text-xs text-mute ${wide ? 'text-center' : ''}`}>Complete the fields above to continue.</p>}
     </form>
   );
 }
@@ -288,28 +347,23 @@ export function Dialog({ title, open, onClose, children }: { title: string; open
 }
 
 export function Passwordhints({ value }: { value: string }) {
-  const checks: [string, boolean][] = [
-    ['At least 12 characters', value.length >= 12],
-    ['Upper and lower case letters', /[a-z]/.test(value) && /[A-Z]/.test(value)],
-    ['A number', /\d/.test(value)],
-    ['A symbol', /[^A-Za-z0-9]/.test(value)],
-  ];
+  const checks = passwordChecks(value, useContext(Words));
   const score = checks.filter(([, ok]) => ok).length;
-  const colour = score === 4 ? 'bg-good' : score >= 2 ? 'bg-amber' : 'bg-bad';
+  const colour = score === checks.length ? 'bg-good' : score >= 3 ? 'bg-amber' : 'bg-bad';
   return (
     <>
-      <div aria-hidden="true" className="mb-2 grid grid-cols-4 gap-1.5">
+      <div aria-hidden="true" className="mb-2 grid grid-cols-6 gap-1.5">
         {checks.map((_, i) => <span key={i} className={`h-1.5 rounded-full ${value && i < score ? colour : 'bg-line'}`} />)}
       </div>
       <ul className="grid gap-x-4 sm:grid-cols-2">
         {checks.map(([l, ok]) => (
           <li key={l} className={`flex items-center gap-1.5 ${ok ? 'text-good' : ''}`}>
-            {ok ? <Check aria-hidden="true" className="size-3.5" /> : <span aria-hidden="true" className="mx-1 size-1.5 rounded-full bg-edge" />}
+            {ok ? <Check aria-hidden="true" className="size-3.5 shrink-0" /> : <span aria-hidden="true" className="mx-1 size-1.5 shrink-0 rounded-full bg-edge" />}
             <span><span className="sr-only">{ok ? 'Done: ' : 'Needed: '}</span>{l}</span>
           </li>
         ))}
       </ul>
-      <p className="mt-1.5">Four unrelated words are easy to remember. Passwords found in known breaches are refused.</p>
+      <p className="mt-1.5">Four unrelated words are easy to remember. Passwords found in known breaches are also refused.</p>
     </>
   );
 }
@@ -317,12 +371,19 @@ export function Passwordhints({ value }: { value: string }) {
 export function PasswordField({ label, name, meter, autoComplete }: { label: string; name: string; meter?: boolean; autoComplete: string }) {
   const [v, setV] = useState('');
   const [show, setShow] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const form = input.current?.form;
+    const clear = () => setV('');
+    form?.addEventListener('reset', clear);
+    return () => form?.removeEventListener('reset', clear);
+  }, []);
   return (
     <Field label={label} hint={meter ? <Passwordhints value={v} /> : undefined}
       aside={<button type="button" className="text-xs font-semibold text-brand" aria-pressed={show} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button>}>
       {(id, hintId) => (
-        <input id={id} name={name} type={show ? 'text' : 'password'} required maxLength={128} autoComplete={autoComplete} aria-describedby={hintId}
-          onChange={(e) => setV(e.target.value)} />
+        <input ref={input} id={id} name={name} type={show ? 'text' : 'password'} required maxLength={128} autoComplete={autoComplete}
+          aria-describedby={hintId} data-new-password={meter || undefined} onChange={(e) => setV(e.target.value)} />
       )}
     </Field>
   );

@@ -4,12 +4,24 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { Mark } from '../logo';
-import { Form, PasswordField, Status, useAction } from '../ui';
+import { rules } from '../rules';
+import { Form, Input, PasswordField, Status, useAction } from '../ui';
 
 const SITE_KEY = import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined;
 
-async function captcha(action: string): Promise<string | undefined> {
-  if (!SITE_KEY) return undefined;
+/** The built-in check: find a number whose hash with the server's salt starts with enough zero bits. About a second. */
+async function solveChallenge() {
+  const c = await api.get<{ salt: string; expires: number; bits: number; signature: string }>('auth/challenge');
+  const text = new TextEncoder();
+  for (let start = 0; ; start += 256) {
+    const hashes = await Promise.all(Array.from({ length: 256 }, (_, i) => crypto.subtle.digest('SHA-256', text.encode(`${c.salt}:${start + i}`))));
+    const hit = hashes.findIndex((h) => new DataView(h).getUint32(0) >>> (32 - c.bits) === 0);
+    if (hit >= 0) return `${c.salt}.${c.expires}.${c.signature}.${start + hit}`;
+  }
+}
+
+async function captcha(action: string): Promise<string> {
+  if (!SITE_KEY) return solveChallenge();
   const w = window as any;
   if (!w.grecaptcha) {
     await new Promise((resolve, reject) => {
@@ -108,7 +120,7 @@ export function Code({ onDone }: { onDone: () => Promise<void> }) {
   return (
     <Gate title="Enter your code" intro="Type the 6 digits from your authenticator app, or one of your backup codes.">
       <Form
-        fields={[{ name: 'code', label: 'Code', autoComplete: 'one-time-code', code: true }]}
+        fields={[{ name: 'code', label: 'Code', autoComplete: 'one-time-code', code: true, ...rules.anyCode }]}
         submit="Sign in"
         wide
         onSubmit={async (v) => {
@@ -160,7 +172,7 @@ export function Enroll({ onDone }: { onDone: () => Promise<void> }) {
           <p className="min-w-40 flex-1 text-xs break-all text-mute">Cannot scan? Enter this key: {setup.secret}</p>
         </div>
       )}
-      <Form fields={[{ name: 'code', label: '6-digit code', autoComplete: 'one-time-code', code: true }]} submit="Turn on two-step sign-in" wide
+      <Form fields={[{ name: 'code', label: '6-digit code', autoComplete: 'one-time-code', code: true, ...rules.otp }]} submit="Turn on two-step sign-in" wide
         onSubmit={async (v) => setCodes((await api.post('auth/mfa/verify', v)).backupCodes)} />
     </Gate>
   );
@@ -168,7 +180,7 @@ export function Enroll({ onDone }: { onDone: () => Promise<void> }) {
 
 function Message({ title, intro, fields, path, submit, extra, children, body }: {
   title: string; intro: string; path: string; submit: string; children?: ReactNode;
-  fields: { name: string; label: string; type?: string; autoComplete?: string; hint?: string; optional?: boolean }[];
+  fields: Input[];
   extra?: () => Promise<Record<string, unknown>>; body?: Record<string, unknown>;
 }) {
   const [message, setMessage] = useState('');
@@ -188,9 +200,9 @@ function Message({ title, intro, fields, path, submit, extra, children, body }: 
 export const Register = () => (
   <Message title="Create an account" intro="New accounts start with the Technician role." path="auth/register" submit="Create account"
     fields={[
-      { name: 'fullName', label: 'Full name', autoComplete: 'name' },
-      { name: 'username', label: 'Username', autoComplete: 'username', hint: 'Lower case letters, digits, dots or dashes.' },
-      { name: 'email', label: 'Email', type: 'email', autoComplete: 'email' },
+      { name: 'fullName', label: 'Full name', autoComplete: 'name', ...rules.fullName },
+      { name: 'username', label: 'Username', autoComplete: 'username', hint: 'Lower case letters, digits, dots or dashes.', ...rules.username },
+      { name: 'email', label: 'Email', type: 'email', autoComplete: 'email', ...rules.email },
     ]}
     extra={async () => ({ captcha: await captcha('register') })}>
     <PasswordField label="Password" name="password" meter autoComplete="new-password" />
@@ -199,7 +211,7 @@ export const Register = () => (
 
 export const Forgot = () => (
   <Message title="Reset your password" intro="We send a one-time link to your confirmed email." path="auth/password/forgot" submit="Send link"
-    fields={[{ name: 'email', label: 'Email', type: 'email', autoComplete: 'email' }]} />
+    fields={[{ name: 'email', label: 'Email', type: 'email', autoComplete: 'email', ...rules.email }]} />
 );
 
 export const Lost = () => (

@@ -24,7 +24,10 @@ if [ ! -f certs/ca.crt ]; then
   pw > certs/p12.pass
   openssl pkcs12 -export -inkey certs/client.key -in certs/client.crt -out certs/client.p12 -passout file:certs/p12.pass
 fi
-if [ -f "$ENV_FILE" ]; then echo "$ENV_FILE exists; keeping it."; exit 0; fi
+if [ -f "$ENV_FILE" ]; then
+  grep -q '^PII_KEY=' "$ENV_FILE" || { echo "PII_KEY=$(b64)" >> "$ENV_FILE"; echo "Added PII_KEY to $ENV_FILE."; }
+  echo "$ENV_FILE exists; keeping it."; exit 0
+fi
 cat > "$ENV_FILE" <<ENV
 HTTPS_PORT=$HTTPS
 HTTP_PORT=$HTTP
@@ -37,14 +40,15 @@ WORKER_DB_PASSWORD=$(pw)
 DATA_KEY=$(b64)
 LOG_KEY=$(b64)
 HMAC_KEY=$(b64)
+PII_KEY=$(b64)
 BACKUP_KEY=$(b64)
 OFFSITE_KEY=gp-backup
 OFFSITE_SECRET=$(pw)
 SEED_PASSWORD=Gp!$(openssl rand -hex 8)-Zq7
-# Free keys from https://www.google.com/recaptcha/admin (v3). With CAPTCHA=off registration works without them.
+# Optional. Registration is protected by a built-in check; add free v3 keys from
+# https://www.google.com/recaptcha/admin to use reCAPTCHA instead.
 RECAPTCHA_SITE_KEY=
 RECAPTCHA_SECRET=
-CAPTCHA=off
 HIBP=on
 ENV
 echo "Wrote $ENV_FILE and certs/. Demo password is SEED_PASSWORD in $ENV_FILE."
