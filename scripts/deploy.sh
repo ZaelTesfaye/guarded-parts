@@ -31,7 +31,14 @@ echo "2/4 Keeping the running release for rollback..."
 if healthy 1; then
   for s in api worker web migrate; do
     cid=$(dc ps -a -q "$s" | head -n 1)
-    [ -n "$cid" ] && docker tag "$(docker inspect --format '{{.Image}}' "$cid")" "guardedparts-$s:previous"
+    [ -n "$cid" ] || continue
+    if ! docker tag "$(docker inspect --format '{{.Image}}' "$cid")" "guardedparts-$s:previous" 2>/dev/null; then
+      # Rebuilding outside this script can delete the image a container started from. A half-kept or
+      # stale "previous" release would be worse than none, so say so and keep nothing.
+      docker rmi guardedparts-{api,worker,web,migrate}:previous >/dev/null 2>&1 || true
+      echo "Warning: the running images no longer exist, so this release cannot be rolled back. The verified backup above still applies."
+      break
+    fi
   done
 fi
 echo "3/4 Building and deploying..."

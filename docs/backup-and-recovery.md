@@ -52,7 +52,9 @@ A release that changes how data is stored is undone by restoring the backup `scr
 
 | Date | Test | Result |
 |---|---|---|
-| see `test-results/` | Automated restore test and full recovery drill on staging | recorded by the test run |
+| 8 December 2026 | Restore test from the offsite copy (`tests/e2e.mjs`) | Passed |
+| 8 December 2026 | Recovery drill on staging: parts table and uploaded files destroyed (`tests/ops.sh`) | Passed. All 7 parts, 8 stock entries, 7 users and 1 file recovered in 36 seconds, within the 2 hour RTO. Small demonstration data set |
+| 8 December 2026 | Release and rollback on staging | Passed |
 
 ## Redundancy
 

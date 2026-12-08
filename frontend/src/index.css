@@ -97,3 +97,8 @@
   .data-table tbody tr:last-child td { border-bottom: 0; }
   .shelf { @apply inline-flex items-center rounded-md bg-amber px-2 py-0.5 text-[13px] font-bold whitespace-nowrap nums; color: #241800; }
 }
+
+/* Edge adds its own reveal icon; the form already has a labelled Show button. */
+input::-ms-reveal {
+  display: none;
+}
