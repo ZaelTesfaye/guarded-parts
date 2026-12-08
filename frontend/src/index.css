@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  --color-floor: #e9eceb;
+  --color-paper: #ffffff;
+  --color-ink: #17212b;
+  --color-mute: #4d5a66;
+  --color-line: #c5cdd1;
+  --color-rule: #e1e6e8;
+  --color-action: #1f4e8c;
+  --color-shelf: #f2c200;
+  --color-alarm: #b3261e;
+  --color-good: #256b45;
+  --color-bar: #17212b;
+  --color-field: #7b8790;
+  --font-sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --font-sign: "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-floor: #12181e;
+    --color-paper: #1a222a;
+    --color-ink: #e8edf0;
+    --color-mute: #a8b4be;
+    --color-line: #37434e;
+    --color-rule: #2a343e;
+    --color-action: #86b4f0;
+    --color-alarm: #ff8a80;
+    --color-good: #7fd0a2;
+    --color-bar: #0b1015;
+    --color-field: #6d7b87;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  body { @apply bg-floor text-ink font-sans text-[15px] leading-normal; }
+  h1 { @apply font-sign text-[28px] font-semibold leading-tight; }
+  h2 { @apply font-sign text-[19px] font-semibold mt-8 mb-2; }
+  :focus-visible { outline: 3px solid var(--color-shelf); outline-offset: 2px; }
+  a { @apply text-action underline underline-offset-2; }
+  input, select, textarea { @apply w-full rounded-[3px] border border-field bg-paper px-2.5 py-2; }
+  input[aria-invalid="true"] { @apply border-alarm; }
+  th { @apply border-b-2 border-ink px-3 py-2 text-left text-[13px] text-mute whitespace-nowrap; }
+  td { @apply border-b border-rule px-3 py-2 align-middle; }
+  tbody tr:last-child td { border-bottom: 0; }
+  dialog { @apply m-auto w-[min(26rem,calc(100vw-2rem))] border border-line bg-paper p-6 text-ink; border-top: 6px solid var(--color-shelf); }
+  dialog::backdrop { background: rgb(11 16 21 / 0.6); }
+}
+
+@utility btn {
+  @apply inline-block cursor-pointer rounded-[3px] border border-action bg-action px-4 py-2 text-sm font-bold text-paper no-underline disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-alt {
+  @apply btn bg-paper text-action;
+}
+
+@layer components {
+  /* On a phone the stock count matters more than the part number and unit. */
+  @media (max-width: 639px) {
+    [aria-label="Parts"] :is(th, td):is(:nth-child(2), :nth-child(5)) { display: none; }
+    [aria-label="Parts"] :is(th, td) { padding-inline: 0.5rem; }
+  }
+  .loc { @apply font-sign inline-block rounded-[2px] bg-shelf px-2 text-base font-bold whitespace-nowrap; color: #17212b; }
+  .note { @apply font-sans text-[13px] text-mute; }
+  .num { @apply text-right tabular-nums; }
+}
