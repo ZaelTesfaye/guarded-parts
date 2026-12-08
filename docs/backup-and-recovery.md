@@ -1,0 +1,65 @@
+# Backup, disaster recovery and continuity
+
+## Objectives
+
+| System | RPO (data we may lose) | RTO (time to be back) |
+|---|---|---|
+| Database (stock, users, logs) | 1 hour | 2 hours |
+| Uploaded datasheets | 24 hours | 1 working day |
+| Application and configuration | none (in git, secrets kept offline) | 1 hour |
+
+## Schedule (automatic, `backend/src/worker.ts`)
+
+| Job | Frequency |
+|---|---|
+| Full database backup | every 24 hours |
+| Incremental (PostgreSQL 17 `pg_basebackup --incremental`) | every hour |
+| Restore test from the offsite copy | every 7 days |
+| Local disposal | backups older than 14 days (the newest chain is always kept) |
+| Offsite retention lock | 30 days, compliance mode |
+
+Administrators can start any job from the Backups page. Every job and failure is logged; a failure raises a critical alert.
+
+## 3-2-1 and protection
+
+| Copy | Where | Media |
+|---|---|---|
+| 1 | Live database | Database volume |
+| 2 | `backups` volume | File storage |
+| 3 | Object store with object lock (`offsite` service) | S3-compatible object storage |
+
+- Encrypted with AES-256-GCM **before** leaving the worker, so copies are protected at rest and in transit. The database connection used to take the backup is TLS.
+- Only the worker can reach backup storage; only Administrators can start jobs.
+- **Limit of this project:** the object store runs on the same computer. For real use, point `OFFSITE_ENDPOINT` to an HTTPS S3 service in another building or cloud region.
+- **Datasheets** (`uploads` volume, already encrypted) are not in the database backup. Copy the volume daily: `docker run --rm -v guardedparts_uploads:/u -v "$PWD/backups:/out" postgres:17-bookworm tar -czf /out/uploads.tar.gz -C /u .`
+
+## Disaster recovery procedure
+
+Use when the database is lost, corrupted or encrypted by an attacker.
+
+1. Declare the incident (`incident-response.md`).
+2. Make sure `.env` and `certs/` are present (from the sealed offline copy if the computer is new).
+3. Run `bash scripts/restore.sh` (for staging: `bash scripts/restore.sh .env.staging guardedparts-staging`). It stops the application, keeps the damaged data in a side volume, rebuilds from the offsite copy and starts again.
+4. Sign in as Auditor and press *Check integrity*. As Store Manager, spot-check stock counts.
+5. Re-enter movements made after the restore point from paper slips.
+6. Record the time taken and compare with the RTO.
+
+## Test record
+
+| Date | Test | Result |
+|---|---|---|
+| see `test-results/` | Automated restore test and full recovery drill on staging | recorded by the test run |
+
+## Redundancy
+
+Two application instances run behind the proxy and either can serve all requests. The database, proxy and host are single points of failure; a production deployment needs a standby database and a second host.
+
+## Secure disposal of media
+
+| Item | Method |
+|---|---|
+| Expired local backup files | Overwritten with random data, then deleted (automatic) |
+| Offsite objects | Removed by lifecycle after the lock ends; they are encrypted, so destroying `BACKUP_KEY` makes all copies unreadable (crypto-shredding) |
+| SSD or flash media | Overwriting is not reliable: use the manufacturer's secure erase, then physically destroy if confidential data was stored |
+| Magnetic disks | Full overwrite or degauss, then destroy |
+| Record | Date, serial number, method, person, witness |
